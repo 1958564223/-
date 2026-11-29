@@ -609,24 +609,36 @@ ${(() => {
 
     // 🔴 2026-11-27: 后台发动态也支持发真实图片 (跟随全局生图开关)
     //   改前这里只有「说说 / 文字图 / 转发」, 压根没有图片选项 → 后台从来不发带图动态。
+    // 🔴 2026-11-29: 改走 window.resolveQzoneImageProvider() ——
+    //   原来只认 route.status === 'ok', 而「一个没开」和「开了两个以上」都会静默
+    //   让这行指令消失 (跟聊天路径是同一个病), 于是后台又退回只发纯文字。
     const bgQzoneImageLine = (() => {
       if (!bgActs.qzonePost) return '';
-      const route = (typeof window.getCurrentEnabledImageProvider === 'function')
-        ? window.getCurrentEnabledImageProvider()
-        : null;
-      if (!route || route.status !== 'ok' || !route.provider) return '';
+      let provider = null;
+      try {
+        if (typeof window.resolveQzoneImageProvider === 'function') {
+          provider = window.resolveQzoneImageProvider();
+        } else if (typeof window.getCurrentEnabledImageProvider === 'function') {
+          const route = window.getCurrentEnabledImageProvider();
+          provider = (route && route.status === 'ok' && route.provider) ? route.provider : null;
+        }
+      } catch (e) {
+        console.warn('[朋友圈生图] 后台路径读取生图通道失败:', e);
+        provider = null;
+      }
+      if (!provider) return '';
       const example = '[' + JSON.stringify({
         type: 'qzone_post',
-        postType: route.provider.type,
+        postType: provider.type,
         publicText: '(可选)动态的配文',
         prompt: '详细的英文生图描述词...'
       }) + ']';
-      return "-   **发布真实图片动态（" + route.provider.name + "）**: '" + example + "'";
+      return "-   **发布带图动态（" + provider.name + "，想配图时用这条）**: '" + example + "'";
     })();
     const actQzonePostPrompt = bgActs.qzonePost ? `
+${bgQzoneImageLine}
 -   **发说说 (原创内容)**: '[{"type": "qzone_post", "postType": "shuoshuo", "content": "动态的文字内容..."}]'
 -   **发布文字图**: '[{"type": "qzone_post", "postType": "text_image", "publicText": "(可选)动态的公开文字", "hiddenContent": "对于图片的具体【中文】描述...", "image_prompt": "图片的【英文】关键词, 用%20分隔, 风格为风景/动漫/插画/二次元等, 禁止真人"}]'
-${bgQzoneImageLine}
 -   **【重要：转发动态】**: **严禁**自己拼接"//转发"文字！你【必须】使用此专用指令来转发：'[{"type": "repost", "postId": (要转发的动态ID), "comment": "你的转发评论..."}]'
 ` : '';
 

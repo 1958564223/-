@@ -1887,7 +1887,44 @@
 //   · 顺手修了: 点「说说」弹出的标题还写着「发布动态」→ 现在按入口显示
 //     「发个说说」/「发个动态」。
 //   index.html 的 ?v=: settings-presets 0.0.95→0.0.96、init-event-bindingsB 0.0.46→0.0.47。
-const CACHE_VERSION = 'v0.2.143.14';
+//
+// 🔴 2026-11-29: 朋友圈「带图动态」指令还是会静默消失 —— 用户: 「改过生图, 怎么还是不配图」。
+//   根因: 聊天路径(ai-response.js)和后台路径(ai-group.js)都只认
+//     getCurrentEnabledImageProvider() 返回 status === 'ok' 才把带图动态那行写进提示词,
+//     而它在「一个通道都没开」和「开了两个以上」时都返回非 ok，且【两种都是静默的】。
+//     于是整行指令直接消失，AI 只被告知能发纯文字说说。
+//     偏偏聊天里那条「发图片 ai_image」是常驻的、不走这个判断
+//     → 表现成「聊天能出图 / 朋友圈从来不出图」，看着像生图坏了。
+//   修法:
+//     · 新增 window.resolveQzoneImageProvider(): 多通道时按固定优先级取第一个可用通道
+//       并 console.warn 一次(带上开了哪几个)；真没通道才 warn「朋友圈只会出纯文字」。
+//     · 带图动态那行从「列表第 3 条」提到【第 1 条】，并明写「有画面感就优先发带图动态」。
+//     · 后台路径(ai-group.js)同步改成调它，两边不再各判一遍。
+//   index.html 的 ?v=: ai-response 0.0.65→0.0.66、ai-group 0.0.48→0.0.49。
+//   ⚠️ index.html 自己不带 ?v=，SW 对它是 cache-first → 必须 bump CACHE_VERSION。
+//
+// 🔴 2026-11-29 (同一版追加): 用户实测「一条带图动态都没有，也没有 [图片生成失败] 字样」
+//   ⇒ 排除了"生图接口报错"，那就是**指令根本没让模型产图**。三轮排查后收口如下:
+//   ① 开关判定原来只认 DOM 复选框（getImageSwitchChecked 第一行 `if (el) return !!el.checked`）。
+//      而 DOM 只是 localStorage 的镜像，且这个镜像会掉：
+//      openai-compatible-image-settings.js 的 load 里 `await populateOpenAICompatibleImagePresetSelect()`
+//      排在 `controls.enabled.checked = ...` 前面，那步要读 db.apiPresets ——
+//      一旦 reject/挂住，checked 永远没人赋值，框子停在 HTML 默认的未勾选。
+//      ⇒ 用户在设置里勾着、宠物换装天天出图（pet-image.js 只读 baseUrl/apiKey/model，不看开关），
+//        但生图路由认为"一个通道都没开"。现在改成：框子勾着【或】存储里存的是 true 就算开。
+//   ② 兜底通道 getQzoneImageFallbackProvider(): 开关彻底没被认到时，
+//      若 openaiCompatImage 的 baseUrl + apiKey + model 三件套齐全，就按 OpenAI 兼容出图。
+//      ⚠️ 只在存储里【从没存过】时才兜底；存过 'false'（用户真去关过）一律尊重，不偷偷烧钱。
+//   ③ 【已撤回】执行层强制补图 autoAttachQzoneImage 曾做到"每条纯文字说说自动配一张图"，
+//      用户明确反对：「告诉AI可以画图就行了，没必要必须每条都画图，生图渠道也遭不住」。
+//      ⇒ 函数、window 暴露、四处调用点全部删干净；提示词里那句「优先发带图动态 /
+//        纯文字只留给你只想说一句话」的煽动也一并去掉，只留中性的「想配图时用这条」。
+//      保留的只有两件事：带图动态这行【排在该组第一条】(原第 3 条，模型基本看不到)，
+//        以及它不再被开关判定静默吞掉。
+//   index.html 的 ?v=: ai-response 0.0.65→0.0.68、ai-group 0.0.48→0.0.51
+//     (background-activity 的强制补图已撤回, 该文件无净改动, ?v= 保持 0.0.55)。
+//   ⚠️ index.html 自己不带 ?v=，SW 对它是 cache-first → 必须 bump CACHE_VERSION。
+const CACHE_VERSION = 'v0.2.143.16';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

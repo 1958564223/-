@@ -655,6 +655,8 @@ ${interjectionList}
 
   // 🔴 2026-11-27: 生图路由给 ai-group.js 的后台发动态复用
   window.getCurrentEnabledImageProvider = getCurrentEnabledImageProvider;
+  // 🔴 2026-11-29: 朋友圈/后台发动态的带图指令也走这个（多通道时不会静默丢指令）
+  window.resolveQzoneImageProvider = resolveQzoneImageProvider;
 
 // ai-response.js
 // AI 响应模块：toGeminiRequestData、uploadImageToImgBB、uploadFileToCatbox、
@@ -724,10 +726,19 @@ ${interjectionList}
 
   function getImageSwitchChecked(id, storageKeys) {
     const el = document.getElementById(id);
-    if (el) return !!el.checked;
-
-    console.warn(`[聊天生图路由] 生图开关 DOM id 缺失: ${id}`);
-    return readBooleanFromLocalStorage(storageKeys);
+    // 🔴 2026-11-29: 原来这里 `if (el) return !!el.checked;` —— DOM 说了算, 存储完全不看。
+    //   但 DOM 只是 localStorage 的【镜像】, 而且这个镜像会掉:
+    //   openai-compatible-image-settings.js 的 loadOpenAICompatibleImageSettings() 里
+    //   `await populateOpenAICompatibleImagePresetSelect()` 排在 `controls.enabled.checked = ...`
+    //   前面, 那一步要读 db.apiPresets —— 一旦它 reject/挂住, checked 就永远没人赋值,
+    //   框子上只剩 HTML 默认的未勾选。而 localStorage 里明明是 'true'。
+    //   ⇒ 用户在设置里勾着、宠物换装天天出图, 但"生图路由"认为一个通道都没开
+    //     → 朋友圈「带图动态」那行指令静默消失, 永远只发纯文字。
+    //   现在: 框子勾着【或】存储里那次保存的意图是开 → 就算开。
+    if (el && el.checked) return true;
+    if (readBooleanFromLocalStorage(storageKeys)) return true;
+    if (!el) console.warn(`[聊天生图路由] 生图开关 DOM id 缺失且存储未开启: ${id}`);
+    return false;
   }
 
   function getCurrentEnabledImageProvider() {
@@ -789,6 +800,81 @@ ${interjectionList}
   function getCurrentImageMessageType() {
     const route = getCurrentEnabledImageProvider();
     return route.status === 'ok' ? route.provider.type : '';
+  }
+
+  // 🔴 2026-11-29: 朋友圈 / 后台发动态的「带图动态」指令专用取通道逻辑。
+  //   原来 (ai-response.js 聊天路径 + ai-group.js 后台路径) 都直接判
+  //   route.status === 'ok' 才把图片指令写进提示词, 而 getCurrentEnabledImageProvider
+  //   在「一个都没开」和「开了两个以上」两种情况下都会返回非 ok —— 这两种情况都是
+  //   【静默】的, 那一行指令就这么消失, AI 于是永远只被告知"能发纯文字说说"。
+  //   偏偏聊天里的「发图片」指令是常驻的、不受这个判断影响,
+  //   所以会表现成「聊天能出图 / 朋友圈从来不出图」这种错位。
+  //   现在: 多通道时按固定优先级挑一个能真出图的通道 + 打一次日志; 真没通道才返回 null。
+  //   优先级: OpenAI兼容 / Google / NovelAI 都排在 pollinations 前面 ——
+  //   前三个是用户自己填了 key 的付费服务, pollinations 是免费公共端点(国内经常连不上),
+  //   拿它兜底会出现"配了图但图是裂的"。
+  const QZONE_IMAGE_PROVIDER_PRIORITY = ['openaiimag', 'googleimag', 'naiimag', 'ai_image'];
+  let qzoneImageRouteWarned = '';
+  function resolveQzoneImageProvider() {
+    let route = null;
+    try {
+      route = getCurrentEnabledImageProvider();
+    } catch (e) {
+      console.warn('[朋友圈生图] 读取生图路由失败:', e);
+      return null;
+    }
+    if (!route) return null;
+    if (route.status === 'ok' && route.provider) return route.provider;
+
+    const list = Array.isArray(route.enabledProviders) ? route.enabledProviders : [];
+    if (route.status === 'multiple' && list.length > 0) {
+      const rank = (p) => {
+        const i = QZONE_IMAGE_PROVIDER_PRIORITY.indexOf(p && p.type);
+        return i === -1 ? QZONE_IMAGE_PROVIDER_PRIORITY.length : i;
+      };
+      const picked = list.slice().sort((a, b) => rank(a) - rank(b))[0];
+      const names = list.map(p => p.name).join(' / ');
+      const warnKey = 'multiple:' + names;
+      if (qzoneImageRouteWarned !== warnKey) {
+        qzoneImageRouteWarned = warnKey;
+        console.warn(`[朋友圈生图] 同时开着 ${list.length} 个生图通道 (${names})，朋友圈带图动态先按「${picked.name}」出图。建议只留一个。`);
+      }
+      return picked;
+    }
+
+    // 🔴 2026-11-29: 最后一层兜底 —— 「开关没被系统认到, 但配置是真的能用」。
+    //   判据就是宠物换装那套 (pet-image.js 只读这三个键, 从不看开关):
+    //   baseUrl + apiKey + model 齐全 ⇒ 这份配置确实能出图。
+    //   用户说「生图渠道一直开着、宠物每天靠它换装」, 而朋友圈却一条带图动态都没有,
+    //   那就是这里断的。只在【OpenAI 兼容】上兜底 (另外三个没有一份"配置齐全"的判据)。
+    const fallback = getQzoneImageFallbackProvider();
+    if (fallback) {
+      if (qzoneImageRouteWarned !== 'fallback') {
+        qzoneImageRouteWarned = 'fallback';
+        console.warn('[朋友圈生图] 生图开关没被检测到，但 OpenAI 兼容配置齐全 → 朋友圈带图动态按它出图。建议回设置页把开关重新保存一次。');
+      }
+      return fallback;
+    }
+    return null;
+  }
+
+  /**
+   * OpenAI 兼容的「配置齐全」兜底通道。
+   * 注意: 只在【开关从来没有任何存储记录】时才用 —— 用户明确存过 'false'
+   *   (也就是真的去关过) 就一律尊重, 不许绕过开关偷偷烧钱。
+   */
+  function getQzoneImageFallbackProvider() {
+    try {
+      const saved = localStorage.getItem('openaiCompatImageEnabled');
+      if (saved === 'false') return null;
+      const baseUrl = (localStorage.getItem('openaiCompatImageBaseUrl') || '').trim();
+      const apiKey = (localStorage.getItem('openaiCompatImageApiKey') || '').trim();
+      const model = (localStorage.getItem('openaiCompatImageModel') || '').trim();
+      if (!baseUrl || !apiKey || !model) return null;
+      return { key: 'openai', type: 'openaiimag', name: 'OpenAI兼容', enabled: true };
+    } catch (e) {
+      return null;
+    }
   }
 
   function getImagePromptField(msgData) {
@@ -4356,16 +4442,16 @@ ${getActiveThoughtsPrompt()}
           //   而且只认 NAI / Google, OpenAI 兼容压根没接。
           //   → 用户就算开着生图, AI 也从来没被告知"可以发图片动态", 所以永远只发纯文字。
           const qzoneImagePostLine = (() => {
-            const route = getCurrentEnabledImageProvider();
-            if (!route || route.status !== 'ok' || !route.provider) return '';
-            const pType = route.provider.type;
-            return '-   **公开发布' + route.provider.name + '真实图片动态**: `{"type": "qzone_post", "postType": "' + pType + '", "publicText": "(可选)动态的配文", "prompt": "详细的英文描述词..."}`';
+            const provider = resolveQzoneImageProvider();
+            if (!provider) return '';
+            const pType = provider.type;
+            return '-   **公开发布' + provider.name + '带图动态**（想配图时用这条）: `{"type": "qzone_post", "postType": "' + pType + '", "publicText": "(可选)动态的配文", "prompt": "详细的英文描述词..."}`';
           })();
           const qzoneActionsPrompt = (chatBgActs.qzonePost || chatBgActs.qzoneInteract) ? `
 ### C. 社交与动态 (Qzone)
-${chatBgActs.qzonePost ? `-   **发动态(说说)**: \`[{"type": "qzone_post", "postType": "shuoshuo", "content": "文字内容"}]\`
+${chatBgActs.qzonePost ? `${qzoneImagePostLine}
+-   **发动态(说说)**: \`[{"type": "qzone_post", "postType": "shuoshuo", "content": "文字内容"}]\`
 -   **发动态(文字图)**: \`[{"type": "qzone_post", "postType": "text_image", "publicText": "(可选)公开文字", "hiddenContent": "图片描述", "image_prompt": "图片的【英文】关键词, 用%20分隔, 风格为风景/动漫/插画/二次元等, 禁止真人"}]\`
-${qzoneImagePostLine}
 -   **转发动态**: \`[{"type": "repost", "postId": 动态ID, "comment": "转发评论"}]\`` : ''}${chatBgActs.qzoneInteract ? `
 -   **评论动态**: \`[{"type": "qzone_comment", "name": "\${chat.originalName}", "postId": 123, "commentText": "评论内容"}]\` (name必须填你自己的本名"\${chat.originalName}"，绝对不能填用户的名字)
 -   **点赞动态**: \`{"type": "qzone_like", "postId": 456}\`` : ''}
