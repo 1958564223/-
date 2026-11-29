@@ -175,7 +175,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <script src="modules/message-actions.js?v=0.0.37" defer></script>
   <script src="modules/nai-imagen.js?v=0.0.37" defer></script>
   <script src="modules/backup-import-export.js?v=0.0.40" defer></script>
-  <script src="modules/settings-presets.js?v=0.0.95" defer></script>
+  <script src="modules/settings-presets.js?v=0.0.96" defer></script>
   <script src="modules/chat-settings-presets.js?v=0.0.37" defer></script>
   <!-- 🔴 2026-11-27 新增: 角色设置页「AI 后台活动」面板 UI -->
   <script src="modules/bg-activity-panel.js?v=0.1.0" defer></script>
@@ -254,7 +254,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <script src="modules/init-pin-city.js?v=0.0.37" defer></script>
   <!-- 事件绑定和功能（依赖 state, db） -->
   <script src="modules/init-event-bindingsA.js?v=0.0.55" defer></script>
-  <script src="modules/init-event-bindingsB.js?v=0.0.46" defer></script>
+  <script src="modules/init-event-bindingsB.js?v=0.0.47" defer></script>
   <script src="modules/init-features.js?v=0.0.48" defer></script>
   <!-- Cinema Room (v0.1.0, 2026-10-04 第一阶段): 家庭影院模块。
        旧「一起看电影」已于 2026-10-07 整体删除(代码+入口), 只保留本模块。
@@ -426,6 +426,8 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <link rel="stylesheet" href="css/live2d-bg-manager.css?v=0.0.1">
   <!-- v0.2.143.11 「消息」角色列表页 + 「动态」朋友圈 壁纸玻璃化 (排最后, 要压住前面的基础样式) -->
   <link rel="stylesheet" href="css/wallpaper-surfaces.css?v=0.0.2">
+  <!-- v0.2.143.13 朋友圈的「说说 / 动态 / 相册」三扇门也统一成朋友圈那套深色玻璃 -->
+  <link rel="stylesheet" href="css/qzone-glass.css?v=0.0.1">
 </head>
 <body>
   <div id="phone-screen">
@@ -6893,7 +6895,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   </div>
   <div id="create-post-modal" class="modal">
     <div class="modal-content" style="height: auto; max-height: 90%;">
-      <div class="modal-header"> <span>发布动态</span> </div>
+      <div class="modal-header"> <span id="create-post-modal-title">发布动态</span> </div>
       <div class="modal-body">
         <div class="form-group"> <textarea id="post-public-text" rows="3" placeholder="分享新鲜事...（非必填的公开文字）"></textarea> </div>
         <div class="post-mode-switcher"> <button id="switch-to-image-mode" class="mode-btn active">上传图片</button> <button id="switch-to-text-image-mode" class="mode-btn">使用文字图</button> </div>

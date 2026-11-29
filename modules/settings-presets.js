@@ -1909,6 +1909,12 @@
     // 「消息」角色列表页 + 「动态」朋友圈 用同一张主屏壁纸
     // （样式见 css/wallpaper-surfaces.css）
     applyWallpaperToSurface(document.getElementById('chat-list-screen'), wallpaper);
+
+    // 相册两页是独立的 .screen (不在 chat-list-screen 里面),
+    // 自己也要铺同一张壁纸, 否则从朋友圈点「相册」跳过去会变成纯黑底,
+    // 跟朋友圈不是一个画风 (样式见 css/qzone-glass.css)。
+    applyWallpaperToSurface(document.getElementById('album-screen'), wallpaper);
+    applyWallpaperToSurface(document.getElementById('album-photos-screen'), wallpaper);
   }
 
 

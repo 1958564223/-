@@ -609,6 +609,10 @@ window.initEventBindingsB = function(state, db) {
 
       modal.dataset.mode = 'shuoshuo';
 
+      // 标题跟着入口走 (原来不管点「说说」还是「动态」都写着「发布动态」)
+      const shuoshuoTitle = document.getElementById('create-post-modal-title');
+      if (shuoshuoTitle) shuoshuoTitle.textContent = '发个说说';
+
 
       modal.querySelector('.post-mode-switcher').style.display = 'none';
       modal.querySelector('#image-mode-content').style.display = 'none';
@@ -642,6 +646,10 @@ window.initEventBindingsB = function(state, db) {
 
 
       modal.dataset.mode = 'complex';
+
+      // 标题跟着入口走 (见「说说」那边)
+      const complexTitle = document.getElementById('create-post-modal-title');
+      if (complexTitle) complexTitle.textContent = '发个动态';
 
 
       modal.querySelector('.post-mode-switcher').style.display = 'flex';

@@ -1877,7 +1877,17 @@
 //   执行层不校验 → 用户关了开关行为照旧。
 //   index.html 的 ?v=: ai-group 0.0.47→0.0.48、background-activity 0.0.54→0.0.55、
 //                       bg-activity-config 0.1.0→0.1.1。
-const CACHE_VERSION = 'v0.2.143.13';
+//
+// 🔴 2026-11-29: 朋友圈的「说说 / 动态 / 相册」三扇门改成跟朋友圈本体一个画风。
+//   用户: 「朋友圈点说说, 动态, 相册, 弹出的窗口还是白白的毛坯页面」。
+//   新增 css/qzone-glass.css —— 说说/动态弹窗 (#create-post-modal) 与
+//   相册两页 (#album-screen / #album-photos-screen) 统一成深色玻璃。
+//   · 相册两页是独立的 .screen, 壁纸【不在它们身上】→ settings-presets.js 的
+//     applyGlobalWallpaper() 多挂两个 (否则深色玻璃配纯黑底, 没有壁纸质感)。
+//   · 顺手修了: 点「说说」弹出的标题还写着「发布动态」→ 现在按入口显示
+//     「发个说说」/「发个动态」。
+//   index.html 的 ?v=: settings-presets 0.0.95→0.0.96、init-event-bindingsB 0.0.46→0.0.47。
+const CACHE_VERSION = 'v0.2.143.14';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
@@ -1989,7 +1999,10 @@ const URLS_TO_CACHE = [
   './assets/reading-room/menu-scroll.webp',
   // v0.2.143.11 新增: 「消息」角色列表页 + 「动态」朋友圈 的壁纸玻璃化样式。
   // 不预缓存的话, 断网时这两个页面会退回纯白底 (旧 CSS 才是白底, 用户说的"白糊糊")。
-  './css/wallpaper-surfaces.css'
+  './css/wallpaper-surfaces.css',
+  // v0.2.143.14 新增: 朋友圈的「说说 / 动态 / 相册」深色玻璃样式。
+  // 不预缓存的话, 断网时这三个窗口会退回白底毛坯 (旧 CSS 才是白底)。
+  './css/qzone-glass.css'
 ];
 
 self.addEventListener('install', event => {

@@ -1,0 +1,296 @@
+/* ============================================================
+ * qzone-glass.css
+ * 朋友圈的三个入口 —— 说说 / 动态 / 相册 —— 统一成朋友圈本体的美术风格
+ * ------------------------------------------------------------
+ * 【要解决的】
+ *   朋友圈本体 (css/wallpaper-surfaces.css) 已经是「壁纸糊底 + 深色玻璃卡」
+ *   的样子, 但从它点进去的三扇门还是白底毛坯:
+ *     · 说说 / 动态 → #create-post-modal (白底黑字的大弹窗)
+ *     · 相册       → #album-screen (浅灰 #f0f2f5) + #album-photos-screen
+ *   同一个页面里两种画风, 跳一下就出戏。
+ *
+ * 【本文件只做这一件事】
+ *   把上面三个页面改成和朋友圈同一套: 壁纸糊底 + 玻璃顶栏 + 玻璃卡 + 青色点缀。
+ *
+ * ⚠️ 踩过的坑 / 别改回去：
+ *   1) 全部用【id 选择器】限定范围, 绝对不要去改全局 .modal / .modal-content。
+ *      全站几十个弹窗都吃这套 .modal, 一改就全变成深色。
+ *   2) #post-visibility-groups / 空列表提示 这些是 inline style,
+ *      必须 !important 才压得住。
+ *   3) 相册两页是独立的 .screen, 壁纸【不在它们身上】——
+ *      是 settings-presets.js 的 applyGlobalWallpaper() 挂上去的。
+ *      只改 CSS 会得到"深色玻璃 + 纯黑底", 没有壁纸质感。
+ *   4) base.css 把 .header .action-btn 写死 width:30px,
+ *      相册页右上角「+」「上传」是文字, 会被挤成竖排 → 这里放开。
+ * ============================================================ */
+
+/* ------------------------------------------------------------
+ * 1. 说说 / 动态 —— 共用 #create-post-modal
+ * ------------------------------------------------------------ */
+
+/* 遮罩: 比朋友圈再压暗一点, 顺便轻微模糊, 让弹窗"浮"在朋友圈上面 */
+#create-post-modal {
+    background-color: rgba(6, 8, 14, .58) !important;
+    -webkit-backdrop-filter: blur(8px) saturate(120%);
+    backdrop-filter: blur(8px) saturate(120%);
+}
+
+/* 弹窗本体: 比朋友圈卡片更实一点 (它要压住后面的内容) */
+#create-post-modal .modal-content {
+    background-color: rgba(16, 19, 32, .86) !important;
+    -webkit-backdrop-filter: blur(26px) saturate(160%);
+    backdrop-filter: blur(26px) saturate(160%);
+    border: 1px solid rgba(255, 255, 255, .14) !important;
+    border-radius: 18px !important;
+    box-shadow: 0 18px 50px rgba(0, 0, 0, .55) !important;
+    color: rgba(255, 255, 255, .93) !important;
+    overflow: hidden;
+}
+
+#create-post-modal .modal-header {
+    border-bottom-color: rgba(255, 255, 255, .12) !important;
+    color: #fff !important;
+    font-size: 17px;
+    letter-spacing: .5px;
+}
+
+#create-post-modal .modal-body {
+    color: rgba(255, 255, 255, .93) !important;
+}
+
+/* ⚠️ features-2.css 里有这么一条:
+ *     .modal-footer { background-color: var(--mail-surface) !important; }
+ *   那是给"邮件转发"那套弹窗写的浅色底, 但它带 !important,
+ *   会把本弹窗的底栏刷成白条 → 这里必须显式盖掉。
+ *   (id 选择器 + !important 才压得住同优先级的 !important) */
+#create-post-modal .modal-footer {
+    background-color: transparent !important;
+    border-top-color: rgba(255, 255, 255, .12) !important;
+}
+
+/* 表单标签 */
+#create-post-modal .form-group label {
+    color: rgba(255, 255, 255, .68) !important;
+    font-weight: 500;
+}
+
+/* 输入框 / 文本域 */
+#create-post-modal .form-group input,
+#create-post-modal .form-group select,
+#create-post-modal .form-group textarea {
+    background-color: rgba(255, 255, 255, .10) !important;
+    border: 1px solid rgba(255, 255, 255, .16) !important;
+    color: #fff !important;
+    border-radius: 12px !important;
+}
+
+#create-post-modal .form-group input:focus,
+#create-post-modal .form-group select:focus,
+#create-post-modal .form-group textarea:focus {
+    border-color: rgba(124, 216, 255, .55) !important;
+    outline: none;
+}
+
+#create-post-modal .form-group textarea::placeholder,
+#create-post-modal .form-group input::placeholder {
+    color: rgba(255, 255, 255, .38) !important;
+}
+
+/* 「可见范围」的分组列表 (inline background:#f9f9f9, 必须 !important) */
+#post-visibility-groups {
+    background: rgba(255, 255, 255, .08) !important;
+    border: 1px solid rgba(255, 255, 255, .12) !important;
+    border-radius: 12px !important;
+}
+
+#post-visibility-options label {
+    color: rgba(255, 255, 255, .88) !important;
+    font-size: 14px;
+}
+
+/* 单选圈用朋友圈那个青色 */
+#create-post-modal input[type="radio"] {
+    accent-color: #7cd8ff;
+}
+
+/* 模式切换条 (上传图片 / 使用文字图) */
+#create-post-modal .post-mode-switcher {
+    background-color: rgba(255, 255, 255, .08) !important;
+    border: 1px solid rgba(255, 255, 255, .10) !important;
+    border-radius: 12px !important;
+    padding: 4px !important;
+}
+
+#create-post-modal .mode-btn {
+    color: rgba(255, 255, 255, .58) !important;
+    border-radius: 9px !important;
+}
+
+#create-post-modal .mode-btn.active {
+    background-color: rgba(124, 216, 255, .20) !important;
+    color: #a8efff !important;
+    box-shadow: none !important;
+}
+
+/* 图片预览框 (虚线框) */
+#create-post-modal .post-image-preview-container {
+    background-color: rgba(255, 255, 255, .06) !important;
+    border: 2px dashed rgba(255, 255, 255, .22) !important;
+    border-radius: 12px !important;
+}
+
+/* 次级按钮 (本地上传 / 网络URL) */
+#create-post-modal .form-button-secondary {
+    background-color: rgba(255, 255, 255, .10) !important;
+    color: rgba(255, 255, 255, .88) !important;
+    border: 1px solid rgba(255, 255, 255, .16) !important;
+    border-radius: 12px !important;
+}
+
+#create-post-modal .form-button-secondary:hover {
+    background-color: rgba(255, 255, 255, .16) !important;
+}
+
+/* 底部按钮: 取消=玻璃描边, 发布=朋友圈那个蓝 */
+#create-post-modal .modal-footer button {
+    border-radius: 12px !important;
+    font-weight: 600;
+}
+
+#create-post-modal .modal-footer .cancel {
+    background-color: rgba(255, 255, 255, .10) !important;
+    color: rgba(255, 255, 255, .88) !important;
+    border: 1px solid rgba(255, 255, 255, .20) !important;
+}
+
+#create-post-modal .modal-footer .cancel:hover {
+    background-color: rgba(255, 255, 255, .16) !important;
+}
+
+#create-post-modal .modal-footer .save {
+    background-color: #2f8fff !important;
+    color: #fff !important;
+    border: 1px solid rgba(255, 255, 255, .18) !important;
+    box-shadow: 0 6px 18px rgba(47, 143, 255, .32);
+}
+
+/* ------------------------------------------------------------
+ * 2. 相册两页 —— 壁纸糊底 + 玻璃顶栏
+ *    (壁纸本体由 settings-presets.js applyGlobalWallpaper() 挂上来)
+ * ------------------------------------------------------------ */
+#album-screen,
+#album-photos-screen {
+    /* 兜底深色 (跟 #chat-list-screen 同一个值) ——
+       用户没上传自定义壁纸时, 这里是深蓝黑, 不是白底。
+       有壁纸时 settings-presets.js 挂的 inline background-image 盖在上面。 */
+    background-color: #0d1020 !important;
+    background-size: cover !important;
+    background-position: center !important;
+    background-repeat: no-repeat !important;
+}
+
+/* 整页暗化 + 模糊 (跟朋友圈 ::before 同一套做法) */
+#album-screen::before,
+#album-photos-screen::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: rgba(8, 10, 18, .42);
+    -webkit-backdrop-filter: blur(22px) saturate(130%);
+    backdrop-filter: blur(22px) saturate(130%);
+    pointer-events: none;
+    z-index: 0;
+}
+
+/* 玻璃顶栏 */
+#album-screen>.header,
+#album-photos-screen>.header {
+    background-color: rgba(10, 12, 22, .52) !important;
+    -webkit-backdrop-filter: blur(18px) saturate(160%);
+    backdrop-filter: blur(18px) saturate(160%);
+    border-bottom-color: rgba(255, 255, 255, .10) !important;
+}
+
+#album-screen>.header span,
+#album-photos-screen>.header span {
+    color: #fff !important;
+}
+
+/* base.css 把 .header .action-btn 写死成 width:30px,
+   「上传」两个字会被挤成竖排 —— 这里放开宽度。 */
+#album-screen>.header .action-btn,
+#album-photos-screen>.header .action-btn {
+    width: auto !important;
+    min-width: 30px;
+    padding: 4px 12px !important;
+    white-space: nowrap;
+    color: #7cd8ff !important;
+}
+
+/* 内容压在模糊层上面 */
+#album-screen .list-container,
+#album-photos-screen .list-container {
+    position: relative;
+    z-index: 1;
+}
+
+/* 空列表提示 (inline color 用的是 var(--text-secondary), 深底上要提亮) */
+#album-grid-page>p,
+#photos-grid-page>p {
+    color: rgba(255, 255, 255, .55) !important;
+}
+
+/* ---- 相册卡 ---- */
+.album-item {
+    background-color: rgba(16, 19, 32, .60) !important;
+    border: 1px solid rgba(255, 255, 255, .13) !important;
+    border-radius: 16px !important;
+    padding: 10px !important;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, .30) !important;
+}
+
+.album-item:hover {
+    background-color: rgba(30, 35, 54, .68) !important;
+    box-shadow: 0 14px 34px rgba(0, 0, 0, .40) !important;
+}
+
+.album-cover {
+    border-radius: 11px !important;
+    background-color: rgba(255, 255, 255, .08) !important;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, .28);
+}
+
+.album-name {
+    color: #fff !important;
+}
+
+.album-count {
+    color: rgba(255, 255, 255, .55) !important;
+}
+
+/* ---- 照片格子 ---- */
+.photo-item {
+    background-color: rgba(255, 255, 255, .10) !important;
+    border-radius: 12px !important;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, .28);
+}
+
+.photo-item .photo-delete-btn {
+    background-color: rgba(0, 0, 0, .66) !important;
+    border: 1px solid rgba(255, 255, 255, .35);
+}
+
+/* ------------------------------------------------------------
+ * 3. 全屏照片查看器 (相册详情页点开大图)
+ *    本身已经是深色 rgba(0,0,0,.85), 这里只把周边收干净一点
+ * ------------------------------------------------------------ */
+#photo-viewer-modal {
+    background-color: rgba(4, 6, 12, .92) !important;
+    -webkit-backdrop-filter: blur(10px) saturate(120%);
+    backdrop-filter: blur(10px) saturate(120%);
+}
+
+#photo-viewer-close-btn,
+#photo-viewer-modal .nav-arrow {
+    color: rgba(255, 255, 255, .80) !important;
+}
