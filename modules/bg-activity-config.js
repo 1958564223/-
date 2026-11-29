@@ -42,6 +42,27 @@
   };
 
   // ------------------------------------------------------------
+  // 活动项版本号 —— 用来做「一次性自愈」
+  //
+  // 【背景】2026-11-27 的迁移逻辑把这 5 项【硬编码成 true】:
+  //     acts.msg / call / avatar / sing / buy = true
+  //   理由是"旧 prompt 里这几项是无条件可用的 → 迁移时保持现状"。
+  //   这等于替用户做决定 —— 用户从来没机会表达意愿, 却一直在被这些行为打扰。
+  //
+  // 【为什么需要版本号】
+  //   迁移只发生一次, 已经迁移过的角色, 那 5 项的 true 值【已经写进数据库了】,
+  //   光改迁移代码救不回来。所以需要一个标记来区分:
+  //     · actsVersion 缺失 = 老版本迁移出来的 = 那 5 项的 true 是脏数据 → 重置
+  //     · actsVersion >= 2   = 新版迁移出来的 (本来就全是 false) → 不动
+  //   重置只做一次, 之后用户在面板里自己开什么就是什么。
+  // ------------------------------------------------------------
+  const ACTS_VERSION = 2;
+
+  /** 这 5 项在老版本迁移时被硬编码成 true → 需要一次性重置回 false */
+  const ACTS_HARDCODED_TRUE = ['msg', 'call', 'avatar', 'sing', 'buy'];
+
+
+  // ------------------------------------------------------------
   // 情侣空间功能项 (角色级)
   // settingsKey = 旧的 localStorage 键前缀 (迁移用)
   // lastKey     = 旧的「当天已执行」标记前缀 (迁移用)
@@ -125,6 +146,7 @@
       cooldownMinutes: 15,
       blockCooldownHours: 1,
       acts: defaultActs(),
+      actsVersion: ACTS_VERSION,
       peekChance: null,
       couple: defaultCouple()
     };
@@ -143,12 +165,14 @@
     const peekChance = (typeof rawChance === 'number' && rawChance >= 0) ? rawChance : null;
 
     const acts = defaultActs();
-    // 旧 prompt 里这几项是【无条件】可用的 → 迁移时保持现状 (true)
-    acts.msg = true;
-    acts.call = true;
-    acts.avatar = true;
-    acts.sing = true;
-    acts.buy = true;
+    // 🔴 2026-11-29 修: 这里原来把 msg / call / avatar / sing / buy 五项【硬编码成 true】,
+    //   理由写的是"旧 prompt 里这几项是无条件可用的 → 迁移时保持现状"。
+    //   这个理由是错的: "AI 技术上能做" ≠ "用户开过这个功能"。
+    //   旧版这五项【根本没有独立开关】, 所以用户从来没有机会表达意愿 ——
+    //   迁移成 true 等于替用户做决定, 结果就是「用户从没勾过主动发消息, 却一直在收消息」。
+    //   现在统一按"用户没明确开过 = 关"处理, 由用户自己在面板里勾。
+    //   (已经迁移过的老角色, 那 5 项的脏数据由下面 getBgActivityConfig 里的
+    //    actsVersion 一次性自愈来清 —— 这里只管【还没迁移过】的角色)
     acts.clearCart = !!s.enableAutoCartClear;
     acts.peek = peek;
     acts.qzonePost = qzone;
@@ -171,6 +195,8 @@
         ? s.blockCooldownHours
         : ((typeof g.blockCooldownHours === 'number' && g.blockCooldownHours > 0) ? g.blockCooldownHours : 1),
       acts: acts,
+      // ★ 2026-11-29: 打上新版本标记 → 以后不会再被当成"老版脏数据"重置。
+      actsVersion: ACTS_VERSION,
       peekChance: peekChance,
       couple: migrateLegacyCouple(chat)
     };
@@ -241,6 +267,20 @@
       Object.keys(BG_ACTS).forEach(k => {
         if (typeof cfg.acts[k] !== 'boolean') cfg.acts[k] = false;
       });
+    }
+
+    // 🔴 2026-11-29 一次性自愈: 老版本迁移时把 msg/call/avatar/sing/buy 硬编码成了 true,
+    //   而且那 5 项在旧版【根本没有独立开关】→ 用户从来没机会表达意愿。
+    //   已经迁移过的角色, 这些脏数据已经写进数据库了 —— 光改迁移代码救不回来。
+    //   这里靠 actsVersion 标记识别"老版迁移出来的", 把这 5 项重置回 false。
+    //   只做一次: 重置完打上版本号, 之后用户在面板里自己开什么就是什么。
+    if (typeof cfg.actsVersion !== 'number' || cfg.actsVersion < ACTS_VERSION) {
+      const dirty = ACTS_HARDCODED_TRUE.filter(k => cfg.acts[k] === true);
+      ACTS_HARDCODED_TRUE.forEach(k => { cfg.acts[k] = false; });
+      cfg.actsVersion = ACTS_VERSION;
+      if (dirty.length) {
+        console.log(`[bg-activity-config] 角色 "${chat.name || chat.id || ''}" 的旧版后台活动开关已重置为关闭 (原为系统自动开启): ${dirty.join(', ')}`);
+      }
     }
     if (typeof cfg.enabled !== 'boolean') cfg.enabled = false;
     if (typeof cfg.cooldownMinutes !== 'number' || cfg.cooldownMinutes <= 0) cfg.cooldownMinutes = 15;

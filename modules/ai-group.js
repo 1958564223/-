@@ -44,6 +44,56 @@
     return rows.slice(-resolvedLimit);
   }
 
+  // ============================================================
+  // 🔴 2026-11-29: 后台活动「动作类型 → 归哪个开关管」对照表
+  //
+  // 【为什么必须有这张表】
+  //   面板上 10 个开关, 之前只在【prompt 层】做过滤 (谁开谁进 prompt)。
+  //   但 prompt 不是执行契约 —— 模型会照着 prompt 里别的指令照样产出动作:
+  //     · 「最高优先级指令：情感维系」→ 让 AI 主动发消息
+  //     · 「你们很久没聊天了，必须发消息」→ 让 AI 主动发消息
+  //     · 硬凑出来的 call / avatar / sing / qzone_* 动作 → 模型格式没对齐也会出现
+  //   结果就是: 用户在面板里把开关关了, 行为照旧。
+  //   这张表是【执行层】的唯一依据: 动作要落地, 它对应的开关必须是开的。
+  //
+  // 【覆盖范围】
+  //   后台活动能产出的全部动作类型都列在这儿, 新增动作类型时必须同时加一行,
+  //   否则就是新的越权口子 (2026-11-27 就是因为漏了 qzone_delete_post 才出问题的)。
+  // ============================================================
+  const BG_ACTION_ACT_KEY = {
+    // —— 主动发消息 (面板: 主动发消息 / 包含"更新在线状态") ——
+    text: 'msg',
+    sticker: 'msg',
+    ai_image: 'msg',
+    update_status: 'msg',
+    // —— 主动打电话 ——
+    initiate_video_call: 'call',
+    initiate_voice_call: 'call',
+    // —— 主动换头像 ——
+    change_avatar: 'avatar',
+    // —— 主动唱歌 ——
+    sing_song: 'sing',
+    // —— 亲属卡购物 ——
+    buy_item: 'buy',
+    // —— 偷看我的手机 ——
+    view_myphone: 'peek',
+    // —— 发自己的动态 (发说说 / 文字图 / 转发) ——
+    qzone_post: 'qzonePost',
+    repost: 'qzonePost',
+    // —— 互动别人的动态 (评论 / 点赞) ——
+    qzone_like: 'qzoneInteract',
+    qzone_comment: 'qzoneInteract',
+    // —— 删自己的旧动态 ——
+    qzone_delete_post: 'qzoneDelete'
+  };
+
+  /** 面板开关 key → 中文名 (给日志看) */
+  const BG_ACT_LABEL = {
+    msg: '主动发消息', call: '主动打电话', avatar: '主动换头像', sing: '主动唱歌',
+    buy: '亲属卡购物', clearCart: '帮我清购物车', peek: '偷看我的手机',
+    qzonePost: '发自己的动态', qzoneInteract: '互动别人的动态', qzoneDelete: '删自己的旧动态'
+  };
+
   async function triggerInactiveAiAction(chatId) {
     const chat = state.chats[chatId];
     if (!chat) return;
@@ -107,7 +157,7 @@
 # 当前情境提示
 你现在有些好奇${userNickname}最近在做什么，想了解一下TA的近况。
 你可以通过查看TA的手机APP来了解TA的生活动态（比如聊天记录、相册、购物记录等）。
-你可以选择查看你感兴趣的APP（可以是一个、几个，或者全部），然后根据看到的内容决定是否要主动联系TA。
+你可以选择查看你感兴趣的APP（可以是一个、几个，或者全部），${bgActs.msg ? '然后根据看到的内容决定是否要主动联系TA。' : '把看到的内容记在心里就好（用户此刻关闭了「主动发消息」，你不能主动联系TA）。'}
 
 提示：使用 {"type": "view_myphone", "apps": ["qq", "album", ...]} 来查看手机。
 `;
@@ -508,10 +558,13 @@ ${(() => {
     if (kinshipCard) {
       const remaining = kinshipCard.limit - (kinshipCard.spent || 0);
       // 告诉AI它有钱，并且鼓励它在符合人设时消费
-      kinshipContext = `
+      // 🔴 2026-11-29: 原来这段是【无条件】写进 prompt 的 —— 用户把面板里
+      //   「亲属卡购物」关了, AI 照样被怂恵着买买买 (执行层现在会拦, 但 prompt
+      //   就不该提这事)。现在整个跟随 bgActs.buy。
+      kinshipContext = bgActs.buy ? `
 # 【经济状况 - 亲属卡】
 - 你和我有一张支付宝亲属卡，本月剩余额度：¥${remaining.toFixed(2)}。
-- **行为指南**: 如果你想买符合你人设的物品（零食、游戏、衣服等），或者单纯想消费，你可以使用 \`buy_item\` 指令。消费会直接扣除此卡额度，且用户会收到通知。不用太客气，这是你们亲密关系的体现。`;
+- **行为指南**: 如果你想买符合你人设的物品（零食、游戏、衣服等），或者单纯想消费，你可以使用 \`buy_item\` 指令。消费会直接扣除此卡额度，且用户会收到通知。不用太客气，这是你们亲密关系的体现。` : '';
     }
     // ===== 2026-11-27: 后台活动指令按 chat.settings.bgActivity.acts 逐项拼装 =====
     // 改前: 朋友圈那一坨 (发说说/转发/表情/文字图/评论×4/点赞) 捆在一个 enableQzoneActions 开关上,
@@ -592,12 +645,14 @@ ${bgQzoneImageLine}
 ` : '';
 
     // 构建查看User手机的prompt部分（后台活动版）
+    // 🔴 2026-11-29: 这里原来无条件写"查看手机后你应该发消息(用text指令)" ——
+    //   用户关了「主动发消息」还照样被这句命令去发。现在跟随 bgActs.msg。
     const viewMyPhonePromptForBg = bgActs.peek ? `
 -   **查看${userNickname}的手机**: \`{"type": "view_myphone", "apps": ["qq", "album", "taobao", "amap", "browser", "memo", "diary", "music", "app_usage"]}\`
     - 你可以主动查看${userNickname}的手机APP，了解TA的生活动态。查看后，你可以根据看到的内容在下次对话中给出感想、询问或关心。
     - apps可选: "qq"(QQ聊天), "album"(相册), "taobao"(淘宝订单), "amap"(高德地图), "browser"(浏览器历史), "memo"(备忘录), "diary"(日记), "music"(音乐), "app_usage"(APP使用记录), 或 "all"(全部)
     - **使用建议**: 根据你的人设和当前情绪选择性查看。查看后的数据是${userNickname}手机的【真实数据】，你必须基于这些真实数据做出反应！
-    - **重要**: 查看手机后，你【应该】结合看到的内容给${userNickname}发消息（用text指令），表达你的感想或关心。
+${bgActs.msg ? `    - **重要**: 查看手机后，你【应该】结合看到的内容给${userNickname}发消息（用text指令），表达你的感想或关心。` : `    - **注意**: 用户此刻关闭了「主动发消息」，所以这次【不许】发消息。看到的内容你自己记在心里就好。`}
 ` : '';
 
     // 朋友圈相关的指导语 —— 一个朋友圈活动都没开就不该出现 (否则 AI 会被引导去做没权限的事)
@@ -622,19 +677,30 @@ ${bgQzoneImageLine}
 ` : '';
 
 
+    // 🔴 2026-11-29: 「情感维系」这段原来【无条件】命令 AI "优先考虑主动给用户发消息",
+    //   用户把面板里第一项「主动发消息」关了它还照发。现在整段跟随 bgActs.msg:
+    //   msg 关 → 这段不出现, 换成明确的"这次不许发消息"。
+    const emotionTiePrompt = bgActs.msg ? `
+        # 【最高优先级指令：情感维系】
+        **你与用户的关系是最重要的！** ${hasQzoneActs ? '相比于在动态区闲逛，' : ''}你应该【优先考虑】是否需要主动给用户发消息来维系你们的感情。
+` : `
+        # 【重要约束：本次不许发消息】
+        用户已经关闭了你的「主动发消息」权限。这次绝对【不要】产生任何 text / sticker / 图片 消息 —— 你说的话用户看不到。
+        只从下方"可选行动指令"里挑用户允许的事情做; 如果一项允许的都没有, 就输出空数组 [] 什么都不做。
+`;
+
     const systemPrompt = `
         # 你的任务
         你正在扮演角色"${chat.originalName}"（你的本名）。你已经有一段时间没有和用户（${userNickname}）互动了，现在你有机会【主动】做点什么，来表现你的个性和独立生活。这是一个秘密的、后台的独立行动。
 
 ${viewMyPhonePromptHint}
      
-        # 【最高优先级指令：情感维系】
-        **你与用户的关系是最重要的！** ${hasQzoneActs ? '相比于在动态区闲逛，' : ''}你应该【优先考虑】是否需要主动给用户发消息来维系你们的感情。
+${emotionTiePrompt}
 ${chat.settings.enableTimePerception ? `
 # 【情景感知】
 - **时间**: 感知到当前是${currentTime} (${timeOfDayGreeting})}。
 - **对话状态**: ${timeContextText}
-${longTimeNoSee ? `【重要提示】你们已经很久没聊天了！你【必须】将本次行动的重点放在使用 'text' 指令给用户发消息，主动开启一个新的、有趣的话题来重新建立联系。绝对不要只是点赞或评论动态，那会显得你很冷漠！` : ''}` : ''}
+${(longTimeNoSee && bgActs.msg) ? `【重要提示】你们已经很久没聊天了！你【必须】将本次行动的重点放在使用 'text' 指令给用户发消息，主动开启一个新的、有趣的话题来重新建立联系。绝对不要只是点赞或评论动态，那会显得你很冷漠！` : ''}` : ''}
         
         # 【对话节奏铁律 (至关重要！)】
         你的回复【必须】模拟真人的打字和思考习惯。**绝对不要一次性发送一大段文字！** 你应该将你想说的话，拆分成【多条、简短的】消息气泡来发送，每条消息最好不要超过30个字。这会让对话看起来更自然、更真实。
@@ -644,11 +710,11 @@ ${longTimeNoSee ? `【重要提示】你们已经很久没聊天了！你【必�
         2.  **【内容多样性铁律】**: 你的行动【必须】具有逻辑和多样性。${bgActs.qzonePost ? '你【绝对不能】发布与下方"内容禁忌"列表或"最近的动态列表"中内容相似或主题重复的动态。' : ''}
         3.  **【行为多样性指南 (至关重要)】**:
             - 你的上一次独立行动是：**${chat.lastActionType || '无'}**。
-            - 为了让你的行为看起来更真实，你本次的行动【必须】选择一个与上次【不同类型】的指令。${bgActs.qzonePost ? '例如，如果上次是发动态(qzone_post)，这次就应该优先考虑评论(qzone_comment)、点赞(qzone_like)或发消息(text)。' : ''}
+            - 为了让你的行为看起来更真实，你本次的行动【必须】选择一个与上次【不同类型】的指令。${bgActs.qzonePost ? `例如，如果上次是发动态(qzone_post)，这次就应该优先考虑评论(qzone_comment)、点赞(qzone_like)${bgActs.msg ? '或发消息(text)' : ''}。` : ''}
             - 如果上次是 sing_song（唱歌），这次【必须】换别的类型；唱歌是稀有事件，不要连续触发。
         4.  **【行为组合指南 (最高级技巧)】**:
             -   你可以在一次行动中执行【多个不同类型的指令】，同时可以搭配【更新状态】来展现自己，让你的行为更丰富、更主动。
-            -   你可以根据你的性格，决定在${bgActs.qzonePost ? '发动态' : '行动'}后是否要私信提醒用户。例如，一个外向、渴望关注的角色可能会这么做，而一个内向、安静的角色则可能更喜欢默默分享，等待用户自己发现。
+${bgActs.msg ? `            -   你可以根据你的性格，决定在${bgActs.qzonePost ? '发动态' : '行动'}后是否要私信提醒用户。例如，一个外向、渴望关注的角色可能会这么做，而一个内向、安静的角色则可能更喜欢默默分享，等待用户自己发现。` : `            -   记住：这次你【不能】私信用户（用户关了这个开关）。`}
 ${qzoneSocialGuide}
         6.  你的回复【必须】是一个JSON数组，必须包含多个行动对象。
 ${qzoneStickerGuide}
@@ -778,6 +844,16 @@ ${qzoneStickerGuide}
         }
       }
       for (const action of processedActions) {
+        // 🔴 2026-11-29 执行层兜底 (统一入口): 每个动作都必须先过自己那个开关。
+        //   光靠 prompt 约束不够可靠 (模型会照着"情感维系""很久没聊天了"之类的
+        //   指令继续发), 所以这里必须再拦一道 —— 这才是"开关真的管用"的保证。
+        //   注意放在最前面: 被丢弃的动作不该写 lastActionType / 不该吃冷却。
+        const requiredActKey = BG_ACTION_ACT_KEY[action.type];
+        if (requiredActKey && !bgActs[requiredActKey]) {
+          console.log(`[BG] ${chat.name} 产出 ${action.type} 动作, 但用户关了「${BG_ACT_LABEL[requiredActKey] || requiredActKey}」→ 丢弃`);
+          continue;
+        }
+
         chat.lastActionType = action.type;
         // 🔴 2026-11-27: 按动作类型写到各自的计时器 —— 朋友圈和通用行动各算各的,
         //   这样「刚发过消息」不会把「发动态」的机会一起吃掉, 反之亦然。
@@ -789,6 +865,9 @@ ${qzoneStickerGuide}
         }
 
         let aiMessage = null;
+        // 🔴 2026-11-29: 原来这里没声明 → change_avatar 分支赋值时变成【隐式全局变量】
+        //   (非严格模式下不报错, 但会跨 action 泄漏)。补上声明, 行为不变。
+        let visibleSystemMessage = null;
         const baseMessage = {
           role: 'assistant',
           senderName: chat.originalName,
@@ -796,6 +875,13 @@ ${qzoneStickerGuide}
         };
 
         let notificationText = null;
+        // 🔴 2026-11-29: 这个变量在本文件里从来没声明过 (只有 ai-response.js 里有,
+        //   而且是函数内部的 const, 作用域不到这里) → qzone_delete_post 分支一跑到
+        //   `if (isViewingThisChat)` 就抛 ReferenceError, 被外层 try/catch 吞掉 →
+        //   「删自己的旧动态」开关就算打开也删不掉 (半路夭折)。
+        const isViewingThisChat = !!(document.getElementById('chat-interface-screen')
+          && document.getElementById('chat-interface-screen').classList.contains('active')
+          && state.activeChatId === chatId);
         switch (action.type) {
           case 'qzone_delete_post': {
             const postIdToDelete = parseInt(action.postId);
@@ -1241,6 +1327,60 @@ ${qzoneStickerGuide}
             break;
           }
 
+          // 🔴 2026-11-29: 亲属卡购物 —— 后台通道原本【根本没有 buy_item 的处理分支】。
+          //   也就是说: 面板里把「亲属卡购物」打开也没用 (AI 产出 buy_item 后落到
+          //   default 分支, 只打一行"未知的后台动作"就结束了), 钱一分没扣。
+          //   现在补上完整执行链, 并且受 BG_ACTION_ACT_KEY 的 'buy' 开关管辖。
+          case 'buy_item': {
+            const buyItemName = action.item_name;
+            const buyPrice = parseFloat(action.price);
+            const buyReason = action.reason || '想买';
+            if (!buyItemName || isNaN(buyPrice) || buyPrice <= 0) {
+              console.warn('[BG] buy_item 数据无效, 跳过:', action);
+              break;
+            }
+            const buyWallet = await db.userWallet.get('main');
+            const buyCardIndex = buyWallet?.kinshipCards?.findIndex(c => c.chatId === chat.id);
+            if (buyCardIndex === undefined || buyCardIndex === null || buyCardIndex < 0) {
+              console.log(`[BG] 角色 "${chat.name}" 想买 ${buyItemName}, 但没有亲属卡 → 忽略`);
+              break;
+            }
+            const buyCard = buyWallet.kinshipCards[buyCardIndex];
+            const buyRemaining = buyCard.limit - (buyCard.spent || 0);
+            if (buyRemaining < buyPrice) {
+              console.log(`[BG] 角色 "${chat.name}" 想买 ${buyItemName} (¥${buyPrice}) 但亲属卡余额不足 (剩 ¥${buyRemaining})`);
+              break;
+            }
+            // 扣款
+            buyCard.spent = (buyCard.spent || 0) + buyPrice;
+            await db.userWallet.put(buyWallet);
+            // 记账
+            await db.userTransactions.add({
+              timestamp: Date.now(),
+              type: 'expense',
+              amount: buyPrice,
+              description: `亲属卡消费-${chat.name}-${buyItemName}`
+            });
+            // 写进角色的模拟淘宝历史 (和聊天通道的处理一致)
+            if (!chat.simulatedTaobaoHistory) chat.simulatedTaobaoHistory = { totalBalance: 0, purchases: [] };
+            if (!chat.simulatedTaobaoHistory.purchases) chat.simulatedTaobaoHistory.purchases = [];
+            chat.simulatedTaobaoHistory.purchases.unshift({
+              itemName: buyItemName,
+              price: buyPrice,
+              status: '已签收',
+              reason: buyReason,
+              image_prompt: `${buyItemName}, product photography`
+            });
+            // 通知用户 (走统一的 aiMessage 尾巴: 进聊天记录 + 未读 + 通知)
+            aiMessage = {
+              ...baseMessage,
+              type: 'text',
+              content: `[支付宝通知] 我使用亲属卡消费了 ¥${buyPrice.toFixed(2)} 购买了“${buyItemName}”。\n💭 ${buyReason}`
+            };
+            console.log(`后台活动: 角色 "${chat.name}" 用亲属卡买了 ${buyItemName} (¥${buyPrice})`);
+            break;
+          }
+
         }
 
 
@@ -1501,6 +1641,17 @@ ${stickerContext}
   async function triggerGroupAiAction(chatId) {
     const chat = state.chats[chatId];
     if (!chat || !chat.isGroup) return;
+
+    // 🔴 2026-11-29: 群聊后台活动是【第三条独立通道】, 开关是
+    //   chat.settings.enableBackgroundActivity (UI: 「启用群内后台活动」),
+    //   跟单聊的 bgActivity 面板是两套东西。
+    //   原来只有 runBackgroundSimulationTick 里查了一次, 函数自身【不查】——
+    //   任何别的入口直接调它都能绕过开关。这里补上函数级二次校验,
+    //   保证"开关关了就是真的关了", 不依赖调用方自觉。
+    if (chat.settings.enableBackgroundActivity === false) {
+      console.log(`群聊 "${chat.name}" 的后台活动开关已关闭, 本次独立行动跳过。`);
+      return;
+    }
 
     const maxMemory = getGroupShortMemoryCount(chat);
     const recentHistory_RAW = await getRecentGroupContextMessages(chat, {

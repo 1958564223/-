@@ -1872,7 +1872,12 @@
 //     .header .action-btn 写死成 width:30px, 两个字被挤成两行。
 //   index.html 的 ?v=: chat-list 0.0.38→0.0.39、wallpaper-surfaces 0.0.1→0.0.2。
 //   ⚠️ index.html 自己不带 ?v=，SW 对它是 cache-first → 必须 bump CACHE_VERSION。
-const CACHE_VERSION = 'v0.2.143.12';
+//
+// 🔴 2026-11-29: 后台活动开关修复 —— 面板上 10 个开关原来只在 prompt 层过滤,
+//   执行层不校验 → 用户关了开关行为照旧。
+//   index.html 的 ?v=: ai-group 0.0.47→0.0.48、background-activity 0.0.54→0.0.55、
+//                       bg-activity-config 0.1.0→0.1.1。
+const CACHE_VERSION = 'v0.2.143.13';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

@@ -756,7 +756,11 @@ ${tasksString}
 
       // ===== 通道 1：AI 自由模式（保留，跟之前一样） =====
       // AI 决定做"别的事"（发说说/点赞/查看手机/打电话/换头像/亲属卡...）
-      if (minutesOffline > cooldownMinutes && timeSinceLastAction > cooldownMinutes) {
+      // 🔴 2026-11-29: 补一道门禁 —— 面板里一个动作都没开就别白跑一次 LLM
+      //   (原来照样调 triggerInactiveAiAction, 白白烧 API 调用)
+      const bgActs = (charBgCfg && charBgCfg.acts) || {};
+      const anyActOn = Object.keys(bgActs).some(k => bgActs[k] === true);
+      if (anyActOn && minutesOffline > cooldownMinutes && timeSinceLastAction > cooldownMinutes) {
         if (Math.random() < 0.3) {
           console.log(`角色 "${char.name}" 触发了后台行动！`);
           if (Math.random() < 0.7) {
@@ -770,7 +774,9 @@ ${tasksString}
       // ===== 通道 1.5：后台活动里 AI 主动唱歌（10% 概率） =====
       // 跟 triggerInactiveAiAction 互不冲突：即使没走通道 1，sing_song 也可能触发
       // 上次是 sing_song 时跳过（强制多样性）
-      if (minutesOffline > cooldownMinutes && char.lastActionType !== 'sing_song') {
+      // 🔴 2026-11-29: 这条道原来【完全不看】面板里的「主动唱歌」开关 ——
+      //   用户关掉唱歌照样被强制唱 (越权)。现在必须 acts.sing 为真才走。
+      if (bgActs.sing === true && minutesOffline > cooldownMinutes && char.lastActionType !== 'sing_song') {
         if (Math.random() < 0.1) {
           await triggerProactiveSingSong(char);
         }
