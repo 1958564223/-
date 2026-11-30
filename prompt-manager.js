@@ -490,38 +490,6 @@ class PromptManager {
 ]`
         },
         
-        // 特殊场景
-        auction: `你是一位顶级拍卖行的首席拍卖官。
-    
-# 核心任务
-请根据下面的【设定来源】，完成两个任务：
-1. 生成一件极具价值的拍品。
-2. 生成一批符合该世界观背景的"路人NPC竞拍者"。
-
-\${auctionContext}
-
-# 任务 B：买家意向分析
-下面是今天的受邀宾客名单（用户的重要角色）：
-\${charList}
-请分析这件拍品对哪些宾客有吸引力？
-
-# 回复格式铁律
-回复【必须且只能】是一个JSON对象：
-{
-    "item": {
-        "name": "物品名称 (中文，名字要霸气或优雅)",
-        "description": "一段精彩的描述，强调其稀有度、历史价值或特殊功能（50字以内，中文）",
-        "basePrice": 初始价格(数字, 建议 10000 以上),
-        "image_prompt": "物品的英文视觉描述, high quality, cinematic lighting, detailed, clean background"
-    },
-    "interested_bidders": ["宾客A的名字", "宾客B的名字"],
-    "world_npcs": ["NPC名字1", "NPC名字2", "NPC名字3", "NPC名字4", "NPC名字5"]
-}
-
-注意：
-1. image_prompt 必须全是英文单词。
-2. interested_bidders 数组里只能填上面"受邀宾客名单"里出现过的名字。
-3. world_npcs 是你根据世界观生成的路人。例如：如果是修仙世界，生成"青云门长老"、"散修大能"；如果是赛博世界，生成"荒坂公司高管"、"夜之城中间人"。如果是默认设定，生成"石油王子"、"神秘收藏家"等。`
       },
       lastModified: new Date().toISOString()
     };
@@ -545,24 +513,28 @@ class PromptManager {
   // 合并自定义提示词和默认值
   mergeWithDefaults(custom) {
     const defaults = this.getDefaultPrompts();
+    const prompts = {
+      ...defaults.prompts,
+      ...custom.prompts,
+      truthOrDare: {
+        ...defaults.prompts.truthOrDare,
+        ...(custom.prompts?.truthOrDare || {})
+      },
+      drawAndGuess: {
+        ...defaults.prompts.drawAndGuess,
+        ...(custom.prompts?.drawAndGuess || {})
+      },
+      phoneData: {
+        ...defaults.prompts.phoneData,
+        ...(custom.prompts?.phoneData || {})
+      }
+    };
+    // 黑市 (auction) 2026-12-01 整块下线: 老用户 localStorage 里存着旧的 auction 模板,
+    // 上面的 ...custom.prompts 会把它重新带回来, 所以这里显式剔掉。
+    delete prompts.auction;
     return {
       version: custom.version || defaults.version,
-      prompts: {
-        ...defaults.prompts,
-        ...custom.prompts,
-        truthOrDare: {
-          ...defaults.prompts.truthOrDare,
-          ...(custom.prompts?.truthOrDare || {})
-        },
-        drawAndGuess: {
-          ...defaults.prompts.drawAndGuess,
-          ...(custom.prompts?.drawAndGuess || {})
-        },
-        phoneData: {
-          ...defaults.prompts.phoneData,
-          ...(custom.prompts?.phoneData || {})
-        }
-      },
+      prompts,
       lastModified: custom.lastModified || new Date().toISOString()
     };
   }
@@ -780,9 +752,7 @@ class PromptManager {
       { id: 'drawAndGuess.drawing', name: '你画我猜 - 绘画', category: '游戏场景' },
       { id: 'drawAndGuess.guessing', name: '你画我猜 - 猜测', category: '游戏场景' },
       
-      { id: 'phoneData.diaryMultiple', name: '日记生成（多篇）', category: '手机数据' },
-      
-      { id: 'auction', name: '拍卖会', category: '特殊场景' }
+      { id: 'phoneData.diaryMultiple', name: '日记生成（多篇）', category: '手机数据' }
     ];
   }
 }

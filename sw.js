@@ -1974,7 +1974,38 @@
 //     兜底 —— 自定义提示词没有占位符时直接追加到末尾, 保证内容【真的进了提示词】。
 //   index.html 的 ?v=: 新增 modules/couple-space-context.js?v=0.1.0、ai-response 0.0.68→0.0.69、
 //     ai-group 0.0.51→0.0.52。
-const CACHE_VERSION = 'v0.2.143.18';
+// v0.2.144.0 (2026-12-01): 云中漫步 (Cove Walk) 改成独立 iframe 沙盒 + 黑市整块下线。
+//   · 新增 cove-sandbox/index.html (沙盒本体) + modules/cove-sandbox.js / cove-sandbox.css
+//     + modules/cove-walk-sprite-store.js (小人包 IndexedDB) + modules/cove-walk-host.js
+//     (宿主桥接: 开/关沙盒 + 宿主静默 + 代打识图) + modules/cove-walk-host.css (宿主静默样式)。
+//     这几个必须预缓存 —— 沙盒页被上面那条 '/index.html' 命中走 cache-first,
+//     不预缓存的话断网时点「旅行社」直接白屏。
+//   · 美术素材 assets/cove-walk/ (码头/云朵/小船/气球 + 16 张小人帧) 一并预缓存,
+//     共约 4.8MB —— 出发页第一屏就要全画出来, 不预缓存会闪一下空白。
+//   · 删除 modules/cove-walk.js / modules/cove-walk.css (旧的直挂宿主版),
+//     删除 modules/auction.js (黑市整块下线, 用户拍板连代码一起真删)。
+//   · index.html 变了 (桌面图标换成「旅行社」、删掉黑市界面与脚本、导航项),
+//     所以必须 bump CACHE_VERSION, 否则 SW 继续吐旧 index.html。
+// v0.2.145.0 (2026-12-01): 提示词库里的「拍卖会」模板真删 —— 黑市彻底清干净。
+//   · prompt-manager.js: getDefaultPrompts() 里的 auction 模板整段删;
+//     getAllScenes() 里的 { id: 'auction', name: '拍卖会' } 条目删;
+//     mergeWithDefaults() 里显式 delete prompts.auction ——
+//       ⚠️ 老用户 localStorage 里存着旧的 auction 模板, 而合并用的是 ...custom.prompts,
+//          不显式剔掉的话删掉的模板会被原样带回来 (跟「删了 ?v= 忘了 bump」同级别)。
+//   · 保留 (别删):
+//     - modules/utils.js 的 'auction': '' —— 桌面图标槽位的清理白名单,
+//       老用户桌面上存的旧黑市图标靠它被 init-and-state.js 清掉, 删了会留下打不开的坏图标。
+//     - Dexie 的 auctions 表 + 备份导出里的 auctions —— 那是历史数据, 删表要升 db 版本
+//       且会丢用户记录, 跟「黑市功能下线」是两件事。
+//   · 顺带修了 modules/cove-sandbox.js 一个 bug: boot() 里 layoutSprites() 跑在
+//     D.deck.classList.add('is-active') 之前, 码头 section 还是 display:none,
+//     deckFrame.clientHeight 量到 0 → 两个小人被算成 0x0, 码头页一个人影都没有。
+//     改成先显示再量尺寸 + 量到 0 时下一帧重试。该文件走 network-first, 不用 bump ?v=。
+//   · index.html 的 ?v= 已 bump: css/features-2.css 0.0.36→0.0.37、
+//     prompt-manager.js 0.0.38→0.0.39、modules/vision-image-service.js 0.0.37→0.0.38、
+//     modules/chat-list.js 0.0.39→0.0.40、modules/appearance-theme.js 0.0.88→0.0.89。
+//   · ⚠️ index.html 自己不带 ?v=，SW 对它是 cache-first → 必须 bump CACHE_VERSION。
+const CACHE_VERSION = 'v0.2.145.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
@@ -2089,7 +2120,53 @@ const URLS_TO_CACHE = [
   './css/wallpaper-surfaces.css',
   // v0.2.143.14 新增: 朋友圈的「说说 / 动态 / 相册」深色玻璃样式。
   // 不预缓存的话, 断网时这三个窗口会退回白底毛坯 (旧 CSS 才是白底)。
-  './css/qzone-glass.css'
+  './css/qzone-glass.css',
+  // v0.2.144.0 新增: 云中漫步沙盒 (2026-12-01)。沙盒页 + 四个模块必须预缓存 ——
+  //   沙盒页被 SW 的 '/index.html' 白名单命中, 不预缓存的话断网时点「旅行社」直接白屏。
+  './cove-sandbox/index.html',
+  './modules/cove-sandbox.js',
+  './modules/cove-sandbox.css',
+  './modules/cove-walk-sprite-store.js',
+  './modules/cove-walk-host.js',
+  './modules/cove-walk-host.css',
+  // 美术素材: 出发页四张 + 小人 16 帧 (idle 4 + walk 12)
+  './assets/cove-walk/art/deck.png',
+  './assets/cove-walk/art/cloud.png',
+  './assets/cove-walk/art/boat.png',
+  './assets/cove-walk/art/balloon.png',
+  './assets/cove-walk/sprite/idle/down.png',
+  './assets/cove-walk/sprite/idle/left.png',
+  './assets/cove-walk/sprite/idle/up.png',
+  './assets/cove-walk/sprite/idle/right.png',
+  './assets/cove-walk/sprite/walk/down-1.png',
+  './assets/cove-walk/sprite/walk/down-2.png',
+  './assets/cove-walk/sprite/walk/down-3.png',
+  './assets/cove-walk/sprite/walk/left-1.png',
+  './assets/cove-walk/sprite/walk/left-2.png',
+  './assets/cove-walk/sprite/walk/left-3.png',
+  './assets/cove-walk/sprite/walk/up-1.png',
+  './assets/cove-walk/sprite/walk/up-2.png',
+  './assets/cove-walk/sprite/walk/up-3.png',
+  './assets/cove-walk/sprite/walk/right-1.png',
+  './assets/cove-walk/sprite/walk/right-2.png',
+  './assets/cove-walk/sprite/walk/right-3.png',
+  // AI 陪走那套 (沈清越 · companion): 跟你那套同规格, 两个一起走
+  './assets/cove-walk/ai-sprite/idle/down.png',
+  './assets/cove-walk/ai-sprite/idle/left.png',
+  './assets/cove-walk/ai-sprite/idle/up.png',
+  './assets/cove-walk/ai-sprite/idle/right.png',
+  './assets/cove-walk/ai-sprite/walk/down-1.png',
+  './assets/cove-walk/ai-sprite/walk/down-2.png',
+  './assets/cove-walk/ai-sprite/walk/down-3.png',
+  './assets/cove-walk/ai-sprite/walk/left-1.png',
+  './assets/cove-walk/ai-sprite/walk/left-2.png',
+  './assets/cove-walk/ai-sprite/walk/left-3.png',
+  './assets/cove-walk/ai-sprite/walk/up-1.png',
+  './assets/cove-walk/ai-sprite/walk/up-2.png',
+  './assets/cove-walk/ai-sprite/walk/up-3.png',
+  './assets/cove-walk/ai-sprite/walk/right-1.png',
+  './assets/cove-walk/ai-sprite/walk/right-2.png',
+  './assets/cove-walk/ai-sprite/walk/right-3.png'
 ];
 
 self.addEventListener('install', event => {
@@ -2192,7 +2269,16 @@ self.addEventListener('fetch', event => {
      url.includes('/modules/reading-sandbox.css') ||
      // v0.2.142.0: 影院/读书屋沙盒新引 ui-loaders.js (拿 parseMarkdown) → 纳入拦截
      url.includes('/modules/ui-loaders.js') ||
-     url.includes('/assets/reading-room/'));
+     url.includes('/assets/reading-room/') ||
+     // v0.2.144.0: 云中漫步沙盒 (2026-12-01)。
+     //   带 ?v= 的走 network-first (改了立刻生效, 断网回落到预缓存那份);
+     //   assets/cove-walk/ 不带 ?v= → cache-first, 第一次拉过之后就一直命中。
+     url.includes('/modules/cove-sandbox.js') ||
+     url.includes('/modules/cove-sandbox.css') ||
+     url.includes('/modules/cove-walk-sprite-store.js') ||
+     url.includes('/modules/cove-walk-host.js') ||
+     url.includes('/modules/cove-walk-host.css') ||
+     url.includes('/assets/cove-walk/'));
 
   const isKnownCDN =
     url.includes('unpkg.com/dexie') ||

@@ -1,0 +1,44 @@
+/* ============================================================================
+ * 云中漫步 · 宿主侧 (2026-12-01)
+ * ----------------------------------------------------------------------------
+ * 云中漫步跑在 iframe 沙盒里, 宿主在底下【一个像素都看不见】却还在全速跑:
+ *   · 几十个 .screen 全屏面板 (visibility:hidden 的照跑动画)
+ *   · 约 20 条 infinite 动画
+ *   · 顶栏毛玻璃 backdrop-filter (iOS 每次重绘都要重新采样)
+ *   · 桌宠换帧定时器 + 悬浮球
+ * 这些在 iframe 底下纯白烧电 —— 所以开沙盒时宿主整个静默。
+ *
+ * 【跟影院 (cinema-room.css) 同一套做法】
+ *   body.cove-walk-active → 藏掉宿主 UI + 冻结动画 + pauseHostTimers()
+ * ========================================================================== */
+
+body.cove-walk-active {
+  overflow: hidden;
+  position: fixed;
+  width: 100%;
+}
+
+body.cove-walk-active #phone-screen,
+body.cove-walk-active #pn-desktop-pet,
+body.cove-walk-active #pn-desktop-pet-bubble,
+body.cove-walk-active #pn-desktop-pet-menu,
+body.cove-walk-active #floating-ball {
+  display: none !important;
+}
+
+/* 兜底: 就算还有没藏起来的, 也一律冻结 */
+body.cove-walk-active #phone-screen *,
+body.cove-walk-active #pn-desktop-pet *,
+body.cove-walk-active #floating-ball * {
+  animation-play-state: paused !important;
+}
+
+#cove-sandbox-frame {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  z-index: 2147483647;
+  background: #0e0b18;
+}

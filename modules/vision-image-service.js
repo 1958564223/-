@@ -43,9 +43,10 @@
 
   /**
    * @param {string} imageUrl — data URL 或 http(s) URL
+   * @param {string} [customPrompt] — 可选自定义提问（不传则沿用配置里的识图提示词）
    * @returns {{ ok: boolean, description?: string, error?: string }}
    */
-  async function describeImageWithVisionApi(imageUrl) {
+  async function describeImageWithVisionApi(imageUrl, customPrompt) {
     const { proxyUrl, apiKey, model } = await resolveVisionEndpoints();
     if (!proxyUrl || !apiKey || !model) {
       return {
@@ -57,7 +58,9 @@
       return { ok: false, error: '无效的图片数据。' };
     }
 
-    const visionPrompt = getVisionPromptFromConfig();
+    const visionPrompt = (typeof customPrompt === 'string' && customPrompt.trim())
+      ? customPrompt
+      : getVisionPromptFromConfig();
     const baseGemini =
       proxyUrl.includes('generativelanguage') || proxyUrl === GEMINI_API_URL;
 

@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="color-scheme" content="dark">
+<meta name="referrer" content="no-referrer">
+<title>云中漫步</title>
+<!--
+  ============================================================================
+  云中漫步 · Cove Walk · iframe 沙盒 (2026-12-01)
+
+  这个页面【就是】云中漫步本体, 跑在 330 宿主的 iframe 里。
+  为什么独立: 街景大图 + 帧动画都在这儿, 跟宿主那 3000+ 个 DOM 节点隔开,
+  宿主在底下彻底静默 (pauseHostTimers + body.cove-walk-active), 手机不发烫。
+
+  和宿主的通信 (postMessage):
+    宿主 → 本页  { type:'cove:init', chat:{...} }        人设 / 历史 / 长期记忆
+              { type:'cove:apiConfig', apiConfig:{...} }  主 API 配置 (备用)
+    本页 → 宿主  { type:'cove:ready' }        模块都就绪了
+              { type:'cove:needContext' }   要最新的陪聊上下文
+              { type:'cove:ask', requestId, dataUrl, prompt }  请宿主代打识图
+              { type:'cove:closed' }        用户退出了
+
+  街景数据源: api.kartaview.org (免 key / 免注册 / 免绑卡), 经 /api/kartaview-proxy
+  出图 (给 AI 看的那一帧) 由本页自己抓 + 自己裁, 保证跟用户眼睛看到的一模一样。
+
+  单独在浏览器里直接打开本页(不在 iframe 里)时, 走本地兜底数据, 方便调试。
+  ============================================================================ -->
+<link rel="stylesheet" href="../modules/cove-sandbox.css?v=0.1.0">
+</head>
+<body class="cove-body">
+
+<!-- ==================== 码头 (出发页) ==================== -->
+<section id="cove-deck" class="cove-screen cove-deck">
+  <!-- 画框尺寸由 JS 按 941x1672 的比例算出来, 热点跟着画框走, 换屏幕也不会跑偏 -->
+  <div id="cove-deck-frame" class="cove-deck-frame">
+    <img class="cove-deck-img" src="../assets/cove-walk/art/deck.png" alt="黄昏码头" draggable="false">
+
+    <!-- 收藏入口: 云朵 -->
+    <button id="cove-cloud" class="cove-hotspot cove-hotspot-cloud" type="button" aria-label="收藏的街角">
+      <img src="../assets/cove-walk/art/cloud.png" alt="" draggable="false">
+      <span class="cove-hotspot-label">收藏的街角</span>
+    </button>
+
+    <!-- 语音开关: 热气球 (开启时轮廓泛金光) -->
+    <button id="cove-balloon" class="cove-hotspot cove-hotspot-balloon" type="button" aria-label="语音输入开关">
+      <img src="../assets/cove-walk/art/balloon.png" alt="" draggable="false">
+      <span class="cove-hotspot-label">语音</span>
+    </button>
+
+    <!-- 重新展开卡片: 小船 -->
+    <button id="cove-boat" class="cove-hotspot cove-hotspot-boat" type="button" aria-label="重新展开目的地卡片">
+      <img src="../assets/cove-walk/art/boat.png" alt="" draggable="false">
+    </button>
+
+    <!-- 中央圆形半透明卡片: 只有目的地输入线 + 出发 -->
+    <div id="cove-card" class="cove-card">
+      <div class="cove-card-inner">
+        <div class="cove-card-title">今天想去哪儿</div>
+        <input id="cove-place-input" class="cove-card-input" type="text"
+               placeholder="巴黎 凯旋门" autocomplete="off" spellcheck="false">
+        <button id="cove-go" class="cove-card-go" type="button">出发</button>
+        <!-- 跟谁出门: 选的是【AI 角色】(你在聊天框里聊的那些)。
+             「你」= 糖糖(房主) 固定在画面里, 不在列表里。 -->
+        <div class="cove-who">
+          <span class="cove-who-label">跟谁出门</span>
+          <select id="cove-who-select" class="cove-who-select" title="选一个 AI 陪你出门（你自己不用选）"></select>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="cove-deck-hint" class="cove-deck-hint">点画面空白处收起卡片，看看风景</div>
+  <div id="cove-deck-status" class="cove-deck-status"></div>
+  <!-- 设置/上传小人包: 码头页也得有一个入口 (街景页的齿轮在顶栏,
+       但从码头页不一定进得去街景页) -->
+  <button id="cove-deck-gear" class="cove-deck-gear" type="button" aria-label="设置">⚙</button>
+  <!-- 离开沙盒: 没有这个按钮用户会被困在 iframe 里 -->
+  <button id="cove-exit" class="cove-exit" type="button" aria-label="离开云中漫步">离开</button>
+</section>
+
+<!-- ==================== 街景 ==================== -->
+<section id="cove-street" class="cove-screen cove-street">
+  <div id="cove-photo-wrap" class="cove-photo-wrap">
+    <img id="cove-photo" class="cove-photo" alt="街景" draggable="false">
+    <div id="cove-photo-mask" class="cove-photo-mask"></div>
+  </div>
+
+  <!-- 走路小人 (三帧帧动画) —— 你 和 AI 两个, 同一套 DOM, 场景切换时搬家 -->
+  <div id="cove-sprite" class="cove-sprite">
+    <div class="cove-sprite-shadow"></div>
+    <img id="cove-sprite-img" class="cove-sprite-img" alt="">
+  </div>
+  <div id="cove-sprite-ai" class="cove-sprite cove-sprite-ai">
+    <div class="cove-sprite-shadow"></div>
+    <img id="cove-sprite-ai-img" class="cove-sprite-img" alt="">
+  </div>
+
+  <!-- 顶栏: 返回 / 地点 / 设置齿轮 -->
+  <div class="cove-top">
+    <button id="cove-back" class="cove-round-btn" type="button" aria-label="回码头">‹</button>
+    <div id="cove-place-label" class="cove-place-label"></div>
+    <button id="cove-fav" class="cove-round-btn" type="button" aria-label="收藏这个街角">☆</button>
+    <button id="cove-gear" class="cove-round-btn" type="button" aria-label="设置">⚙</button>
+  </div>
+
+  <!-- 拖动转头时显示的方位 -->
+  <div id="cove-compass" class="cove-compass"></div>
+
+  <!-- 底部: 问一句 + 按住前进 -->
+  <div class="cove-bottom">
+    <div id="cove-ask-log" class="cove-ask-log"></div>
+    <div class="cove-bottom-row">
+      <div class="cove-ask-box">
+        <input id="cove-ask-input" type="text" placeholder="问一句你眼前看到什么" autocomplete="off">
+        <button id="cove-ask-send" type="button" aria-label="发送">问</button>
+      </div>
+      <button id="cove-forward" class="cove-forward" type="button" aria-label="按住前进">
+        <span class="cove-forward-icon">▲</span>
+        <span class="cove-forward-label">按住前进</span>
+      </button>
+    </div>
+    <div id="cove-street-status" class="cove-street-status"></div>
+  </div>
+
+</section>
+
+<!-- ==================== 面板 ====================
+     这两个面板必须放在 body 层, 不能塞在某个 .cove-screen section 里面:
+     .cove-screen 是 position:fixed + display:none(非当前场景),
+     面板藏在里面时 openPanel() 把 hidden 解开了也没用 ——
+     父级 display:none, 面板 getBoundingClientRect() 全是 0, 屏幕上根本看不见。
+     (码头页点「收藏的街角」没反应就是踩了这个坑。)
+     .cove-panel 用 position:fixed, 不依赖任何祖先定位。 -->
+  <!-- ==================== 设置面板 ==================== -->
+  <div id="cove-settings" class="cove-panel" hidden>
+    <div class="cove-panel-box">
+      <div class="cove-panel-head">
+        <span>设置</span>
+        <button class="cove-panel-close" data-close="cove-settings" type="button">×</button>
+      </div>
+      <div class="cove-panel-body">
+        <div id="cove-pack-status" class="cove-pack-status"></div>
+        <div class="cove-field-title">你（房主）</div>
+        <div id="cove-pack-list-you" class="cove-pack-list"></div>
+        <div class="cove-upload-row">
+          <label class="cove-btn cove-btn-primary">
+            上传「你」的小人包
+            <input id="cove-pack-file-you" type="file" accept=".zip,image/png,image/jpeg,image/webp" multiple hidden>
+          </label>
+          <input id="cove-pack-dir-you" type="file" webkitdirectory directory multiple hidden>
+          <button id="cove-pack-pick-dir-you" class="cove-btn" type="button">选文件夹</button>
+        </div>
+
+        <div class="cove-field-title" id="cove-pack-title-ai">AI 陪走</div>
+        <div id="cove-pack-list-ai" class="cove-pack-list"></div>
+        <div class="cove-upload-row">
+          <label class="cove-btn cove-btn-primary">
+            <span id="cove-pack-upload-label-ai">上传「AI」的小人包</span>
+            <input id="cove-pack-file-ai" type="file" accept=".zip,image/png,image/jpeg,image/webp" multiple hidden>
+          </label>
+          <input id="cove-pack-dir-ai" type="file" webkitdirectory directory multiple hidden>
+          <button id="cove-pack-pick-dir-ai" class="cove-btn" type="button">选文件夹</button>
+        </div>
+        <div class="cove-note">陪谁出门就给谁传一套 —— 换个人陪，小人自动换成那个人的。</div>
+
+        <div class="cove-field-title">要画几张图</div>
+        <div class="cove-note">
+          就 <b>4 张</b>：正面、背面、侧身朝左、侧身朝右，各 1 张站着的。<br>
+          <b>走路的样子不用画</b> —— 程序自己会做上下起伏。<br>
+          （想画得更细，才需要每个方向再给 3 张连拍，一共 12 张。）
+        </div>
+
+        <div class="cove-field-title">文件名怎么起</div>
+        <div class="cove-note">
+          <b>不用起</b>。叫「1.png 2.png 3.png 4.png」就行，传完在下面点一下方向就认。<br>
+          （文件名里写上「正面 背面 左 右」也能自动认，更省事的是随便起。）
+        </div>
+
+        <div class="cove-field-title">怎么传</div>
+        <div class="cove-note">
+          点「选文件夹」选中你画好图的文件夹，或者一次多选图片，<b>都行</b>。<br>
+          <b>不用打包</b>，不用改文件名，认不出方向会让你点一下指方向。
+        </div>
+
+        <div class="cove-field-title">街景数据源</div>
+        <div class="cove-note">KartaView（免 key / 免注册 / 免绑卡）。照片是 4:3 实拍，
+          转头 = 换到那个方向上的一张照片，不是 360 全景。</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 指方向面板 ==================== -->
+  <!-- 文件名认不出方向时弹这个: 点一下图 + 方向就行, 不用回去改文件名 -->
+  <div id="cove-assign" class="cove-panel" hidden>
+    <div class="cove-panel-box">
+      <div class="cove-panel-head">
+        <span>给小人指方向</span>
+        <button class="cove-panel-close" data-close="cove-assign" type="button">×</button>
+      </div>
+      <div class="cove-panel-body">
+        <div class="cove-note">
+          每张图点一下方向就行 —— 正面 / 背面 / 朝左 / 朝右。<br>
+          （文件名里写了方向的，已经帮你认好了。）
+        </div>
+        <div id="cove-assign-list" class="cove-assign-list"></div>
+        <div id="cove-assign-hint" class="cove-assign-hint"></div>
+        <button id="cove-assign-ok" class="cove-btn cove-btn-primary cove-assign-ok" type="button">装上</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 收藏面板 ==================== -->
+  <div id="cove-favs" class="cove-panel" hidden>
+    <div class="cove-panel-box">
+      <div class="cove-panel-head">
+        <span>收藏的街角</span>
+        <button class="cove-panel-close" data-close="cove-favs" type="button">×</button>
+      </div>
+      <div class="cove-panel-body">
+        <div id="cove-fav-list" class="cove-fav-list"></div>
+      </div>
+    </div>
+  </div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" defer></script>
+<script src="../modules/cove-walk-sprite-store.js?v=0.1.0" defer></script>
+<script src="../modules/cove-sandbox.js?v=0.1.0" defer></script>
+</body>
+</html>

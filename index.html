@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="css/main-ui.css?v=0.0.69">
   <link rel="stylesheet" href="css/voice-recording.css?v=0.0.37">
   <link rel="stylesheet" href="css/features-1.css?v=0.0.45">
-  <link rel="stylesheet" href="css/features-2.css?v=0.0.36">
+  <link rel="stylesheet" href="css/features-2.css?v=0.0.37">
   <link rel="stylesheet" href="css/features-3.css?v=0.0.37">
   <link rel="stylesheet" href="css/features-4.css?v=0.0.36">
   <link rel="stylesheet" href="update-notification.css?v=0.0.36">
@@ -33,6 +33,9 @@
   <link rel="stylesheet" href="css/api-settings-skyblue.css?v=0.0.36">
   <link rel="stylesheet" href="css/wallpaper-screen-skyblue.css?v=0.0.36">
   <link rel="stylesheet" href="css/chat-settings-skyblue.css?v=0.0.38">
+  <!-- 云中漫步 (2026-12-01): 免卡街景。主体在 iframe 沙盒 cove-sandbox/ 里跑,
+       这儿只是宿主桥接 (开关沙盒 + 宿主静默 + 代打识图)。 -->
+  <link rel="stylesheet" href="modules/cove-walk-host.css?v=0.1.0">
   <link rel="stylesheet" href="css/online-app-skyblue.css?v=0.0.98">
   <!-- chat-list-skyblue.css 暂留空，引入被注释避免重复加载空文件 -->
   <link rel="stylesheet" href="css/long-term-memory-skyblue.css?v=0.0.36">
@@ -126,7 +129,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <script src="lib/pixi.min.js"></script>
   <!-- pixi-live2d-display 0.4.0 UMD prebuilt (window.PIXI.live2d.Live2DModel) -->
   <script src="lib/pixi-live2d-display.cubism4.min.js"></script>
-  <script src="prompt-manager.js?v=0.0.38" defer></script>
+  <script src="prompt-manager.js?v=0.0.39" defer></script>
   <script src="online-chat-manager.js?v=0.0.49" defer></script>
   <script src="online-chat-integration.js?v=0.0.36" defer></script>
   <script src="sticker-vision.js?v=0.0.37" defer></script>
@@ -143,7 +146,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <script src="modules/bg-activity-config.js?v=0.1.1" defer></script>
   <!-- 🔴 2026-11-30 新增: 情侣空间内容注入 (按开通的功能把内容真的塞进聊天提示词) -->
   <script src="modules/couple-space-context.js?v=0.1.0" defer></script>
-  <script src="modules/vision-image-service.js?v=0.0.37" defer></script>
+  <script src="modules/vision-image-service.js?v=0.0.38" defer></script>
   <script src="modules/asr-transcription.js?v=0.0.36" defer></script>
   <script src="modules/translations.js?v=0.0.37" defer></script>
   <!-- 第二层：UI 通用组件 -->
@@ -152,7 +155,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- 第二层半：消息数据访问层（需先于聊天核心模块加载） -->
   <script src="modules/message-store.js?v=0.0.38" defer></script>
   <!-- 第三层：核心聊天功能 -->
-  <script src="modules/chat-list.js?v=0.0.39" defer></script>
+  <script src="modules/chat-list.js?v=0.0.40" defer></script>
   <script src="modules/chat-interface.js?v=0.0.39" defer></script>
   <script src="modules/chat-input.js?v=0.0.36" defer></script>
   <!-- 第四层：AI 核心 -->
@@ -188,7 +191,8 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <script src="modules/avatar-library.js?v=0.0.37" defer></script>
   <!-- 第六层：大型独立功能 -->
   <script src="modules/alipay.js?v=0.0.36" defer></script>
-  <script src="modules/auction.js?v=0.0.37" defer></script>
+  <!-- 黑市拍卖已整块下线 (2026-12-01 用户拍板「连代码一起真删」): modules/auction.js 与
+       #auction-screen 一并删除, 桌面图标位改成「旅行社」(云中漫步沙盒入口)。 -->
   <script src="modules/green-river.js?v=0.0.40" defer></script>
   <script src="modules/cphone.js?v=0.0.36" defer></script>
   <script src="modules/myphone.js?v=0.0.36" defer></script>
@@ -196,6 +200,9 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- 读书屋 (2026-11-01): 存储层 + 宿主桥接。阅读室本体在 reading-sandbox/ 沙盒里。 -->
   <script src="modules/reading-storage.js?v=0.1.3" defer></script>
   <script src="modules/reading-room.js?v=0.1.9" defer></script>
+  <!-- 云中漫步 (2026-12-01): 免卡街景，宿主桥接。识图走 modules/vision-image-service.js
+       的 window.describeImageWithVisionApi (宿主那边才有主 API 配置)。 -->
+  <script src="modules/cove-walk-host.js?v=0.1.0" defer></script>
 
   <!-- 第七层：其余功能 -->
   <script src="api-config.js?v=0.0.36" defer></script>
@@ -213,7 +220,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <script src="src/lib/tts/binaural/trajectory.js?v=0.0.2" defer></script>
   <script src="src/lib/tts/binaural/spatial-audio.js?v=0.0.3" defer></script>
   <script src="modules/tts-audio.js?v=0.0.46" defer></script>
-  <script src="modules/appearance-theme.js?v=0.0.88" defer></script>
+  <script src="modules/appearance-theme.js?v=0.0.89" defer></script>
   <script src="modules/hot-news.js?v=0.1.2" defer></script>
   <script src="modules/runtime-diagnostics.js?v=0.0.38" defer></script>
   <!-- Gemini 3.8 Live 纯协议层 (无 DOM)。Cinema Room 与已删除的旧观影共用这一份。必须在 init-features.js 之前加载。 -->
@@ -568,13 +575,13 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
     <span class="label">支付宝</span>
 </div>
 
-<div class="desktop-app-icon" onclick="openAuctionScreen()">
+<div class="desktop-app-icon" onclick="openCoveWalk()">
     <div class="icon-bg-desktop"> 
-        <img id="icon-img-auction" 
+        <img id="icon-img-travel" 
              src="" 
-             alt="黑市"><svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 17.5L3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="M16 16l4 4"/></svg>
+             alt="旅行社"><svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3 3 5.5v15L9 18l6 3 6-2.5v-15L15 6 9 3z"/><path d="M9 3v15"/><path d="M15 6v15"/></svg>
     </div>
-    <span class="label">黑市</span>
+    <span class="label">旅行社</span>
 </div>
 <div class="desktop-app-icon" onclick="openGreenRiverScreen()">
     <div class="icon-bg-desktop"> 
@@ -620,6 +627,8 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
             </div> 
             <span class="small-widget-label" data-lang-key="homeAppLibrary">图书馆</span>
         </div>
+        <!-- 云中漫步 (2026-12-01) 改成独立 iframe 沙盒, 入口统一走桌面「旅行社」图标,
+             这里原来那个 small-widget 入口已撤掉, 免得同一个功能开两个壳。 -->
     </div>
 
     <div class="vinyl-transparent-widget">
@@ -3605,6 +3614,8 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
         </div>
         <div id="npc-list" class="list-container" style="padding: 0;"> </div>
       </div>
+      <!-- 云中漫步 (2026-12-01) 已改成独立 iframe 沙盒 cove-sandbox/index.html,
+           入口是桌面「旅行社」图标, 这个直挂宿主的视图撤掉。 -->
       <div id="chat-list-bottom-nav">
         <div class="nav-item active" data-view="messages-view"> <span data-lang-key="navMessages">消息</span> </div>
         <div class="nav-item" data-view="qzone-screen"> <span data-lang-key="navQzone">动态</span> </div>
@@ -6132,54 +6143,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
         </div>
     </div>
 </div>
-<div id="auction-screen" class="screen" style="background-color: #121212; color: #e0e0e0;">
-    <div class="header" style="background-color: #1c1c1e; color: #d4af37; border-bottom: 1px solid #333;">
-    <span class="back-btn" onclick="showScreen('home-screen')" style="color: #d4af37;">‹</span>
-    <span>黑市拍卖</span>
-    <div class="header-actions">
-        <span class="action-btn" onclick="generateNewAuctionItem()">新拍品</span>
-        <span class="action-btn" onclick="openInventoryModal()">📦 仓库</span>
-        
-    </div>
-   </div>
-    
-    <!-- 拍品展示区 -->
-    <div id="auction-main-display" style="padding: 20px; text-align: center; height: 45%; display: flex; flex-direction: column; align-items: center; justify-content: center;">
-        <div id="auction-item-image-container" style="width: 200px; height: 200px; border: 2px solid #d4af37; border-radius: 10px; overflow: hidden; box-shadow: 0 0 20px rgba(212, 175, 55, 0.3); background: #000; margin-bottom: 15px; position: relative;">
-            <img id="auction-item-img" src="" style="width: 100%; height: 100%; object-fit: cover; display: none;">
-            <div id="auction-loading" style="color: #666; margin-top: 90px;">等待拍品...</div>
-        </div>
-        <h2 id="auction-item-name" style="margin: 5px 0; font-size: 20px; color: #fff;">---</h2>
-        <p id="auction-item-desc" style="font-size: 12px; color: #888; margin: 0; max-height: 40px; overflow: hidden;">---</p>
-    </div>
-
-    <!-- 竞价信息区 -->
-    <div style="background-color: #1c1c1e; padding: 15px; border-radius: 20px 20px 0 0; flex-grow: 1; display: flex; flex-direction: column; box-shadow: 0 -4px 20px rgba(0,0,0,0.5);">
-        
-        <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid #333;">
-            <div>
-                <div style="font-size: 12px; color: #888;">当前最高价</div>
-                <div id="auction-current-price" style="font-size: 32px; font-weight: bold; color: #ff4d4f; font-family: monospace;">¥ 0</div>
-            </div>
-            <div style="text-align: right;">
-                <div style="font-size: 12px; color: #888;">倒计时</div>
-                <div id="auction-timer" style="font-size: 24px; font-weight: bold; color: #d4af37;">--</div>
-            </div>
-        </div>
-
-        <!-- 实时出价记录 -->
-        <div id="auction-log" style="flex-grow: 1; overflow-y: auto; font-size: 13px; margin-bottom: 15px; height: 100px;">
-            <div style="color: #666; text-align: center;">等待开拍...</div>
-        </div>
-
-        <!-- 操作按钮 -->
-        <div id="auction-controls" style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px;">
-            <button class="form-button-secondary" onclick="placeBid(1.1)" style="background: #333; color: white; border: 1px solid #555;">+10%</button>
-            <button class="form-button-secondary" onclick="placeBid(1.5)" style="background: #333; color: white; border: 1px solid #555;">+50%</button>
-            <button class="form-button" onclick="placeBid('custom')" style="background: linear-gradient(135deg, #d4af37, #f2d06b); color: black; font-weight: bold; border: none;">出价</button>
-        </div>
-    </div>
-</div>
+<!-- 黑市拍卖界面已删除 (2026-12-01 用户拍板「连代码和界面一起真删」) -->
 <div id="todo-list-screen" class="screen" style="background-color: #f2f2f7;">
     <div class="header">
         <span class="back-btn" id="todo-list-back-btn">‹</span>
@@ -7655,16 +7619,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
     </div>
   </div>
 </div>
-<div id="inventory-modal" class="modal">
-    <div class="modal-content" style="height: 70%; background-color: #1c1c1e; color: #e0e0e0; border: 1px solid #333;">
-        <div class="modal-header" style="border-bottom: 1px solid #333; color: #d4af37;">
-            <span>我的藏品</span>
-            <span class="action-btn" onclick="closeInventoryModal()" style="font-size: 20px;">×</span>
-        </div>
-        <div class="modal-body" id="inventory-list" style="padding: 15px; overflow-y: auto;">
-            </div>
-    </div>
-</div>
+<!-- 黑市仓库弹窗已随黑市整块删除 (2026-12-01) -->
 <div id="todo-manage-modal" class="modal">
     <div class="modal-content" style="height: auto; max-width: 360px;">
         <div class="modal-header">

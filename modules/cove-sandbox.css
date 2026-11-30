@@ -1,0 +1,903 @@
+/* ============================================================================
+ * 云中漫步 · Cove Walk 沙盒样式 (2026-12-01)
+ * ----------------------------------------------------------------------------
+ * 两个场景:
+ *   1. 码头 (出发页) —— 一张黄昏码头全景 + 圆形半透明卡片 + 三个可点的东西
+ *      (小船 = 重新展开卡片 / 热气球 = 语音开关 / 云朵 = 收藏入口)
+ *   2. 街景 —— 画面占满, 控件收成 齿轮 + 按住前进 + 问一句
+ *
+ * 配色跟着码头那张图走: 黄昏紫蓝 + 暖金。
+ * ========================================================================== */
+
+:root {
+  --cove-gold: #ffd48a;
+  --cove-gold-deep: #e8a84c;
+  --cove-ink: #1b1730;
+  --cove-glass: rgba(28, 22, 48, .46);
+  --cove-glass-strong: rgba(22, 17, 40, .72);
+  --cove-line: rgba(255, 232, 190, .38);
+  --cove-text: #fdf3e3;
+  --cove-safe-top: env(safe-area-inset-top, 0px);
+  --cove-safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #0e0b18;
+  color: var(--cove-text);
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+
+button { font-family: inherit; }
+
+.cove-body { user-select: none; -webkit-user-select: none; }
+
+.cove-screen {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  display: none;
+}
+.cove-screen.is-active { display: block; }
+
+/* ============================ 码头 ============================ */
+
+.cove-deck {
+  background: #0e0b18;
+}
+
+/* 画框上下露出来的黑边, 用同一张图虚化铺满 */
+.cove-deck::before {
+  content: '';
+  position: absolute;
+  inset: -8%;
+  background: url('../assets/cove-walk/art/deck.png') center / cover no-repeat;
+  filter: blur(30px) brightness(.5) saturate(1.15);
+  transform: scale(1.06);
+  pointer-events: none;
+}
+
+.cove-deck-frame {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  overflow: hidden;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, .6);
+  border-radius: 2px;
+}
+
+.cove-deck-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;   /* 画框比例就是原图比例, fill 就是 1:1 */
+  pointer-events: none;
+}
+
+/* ---------- 三个可点的东西 ---------- */
+
+.cove-hotspot {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  line-height: 0;
+  transition: transform .22s cubic-bezier(.22, 1.2, .36, 1), filter .22s ease;
+  filter: drop-shadow(0 8px 18px rgba(0, 0, 0, .45));
+}
+.cove-hotspot img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
+}
+.cove-hotspot:active { transform: scale(.93); }
+.cove-hotspot:focus-visible { outline: 2px solid var(--cove-gold); outline-offset: 4px; }
+
+.cove-hotspot-label {
+  position: absolute;
+  left: 50%;
+  bottom: -8px;
+  transform: translate(-50%, 100%);
+  font-size: 11px;
+  line-height: 1.6;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(16, 12, 30, .62);
+  border: 1px solid var(--cove-line);
+  color: var(--cove-text);
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity .2s ease;
+  pointer-events: none;
+}
+.cove-hotspot:hover .cove-hotspot-label,
+.cove-hotspot:focus-visible .cove-hotspot-label { opacity: 1; }
+
+/* 云朵 (收藏入口) —— 放在左上角那片干净的蓝天里, 别跟画里那朵积云叠在一起 */
+.cove-hotspot-cloud {
+  left: 3%;
+  top: 4%;
+  width: 29%;
+  height: 16%;
+  animation: cove-float 7s ease-in-out infinite;
+}
+/* 手机上没有 hover, 收藏入口的提示常亮 */
+.cove-hotspot-cloud .cove-hotspot-label { opacity: .88; }
+/* 热气球 (语音开关) */
+.cove-hotspot-balloon {
+  left: 72%;
+  top: 12%;
+  width: 17%;
+  height: 24%;
+  animation: cove-float 9s ease-in-out infinite reverse;
+}
+/* 语音开着: 轮廓泛金光 */
+.cove-hotspot-balloon.is-on {
+  filter:
+    drop-shadow(0 0 14px rgba(255, 214, 128, .95))
+    drop-shadow(0 0 34px rgba(255, 170, 44, .65))
+    drop-shadow(0 8px 18px rgba(0, 0, 0, .45));
+  animation: cove-float 9s ease-in-out infinite reverse, cove-glow 1.8s ease-in-out infinite;
+}
+/* 小船 (重新展开卡片) */
+.cove-hotspot-boat {
+  left: 7%;
+  top: 61%;
+  width: 28%;
+  height: 11%;
+  animation: cove-bob 6s ease-in-out infinite;
+}
+
+@keyframes cove-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2.2%); }
+}
+@keyframes cove-bob {
+  0%, 100% { transform: translateY(0) rotate(-1deg); }
+  50% { transform: translateY(1.6%) rotate(1deg); }
+}
+@keyframes cove-glow {
+  0%, 100% { filter:
+      drop-shadow(0 0 12px rgba(255, 214, 128, .85))
+      drop-shadow(0 0 30px rgba(255, 170, 44, .55)); }
+  50% { filter:
+      drop-shadow(0 0 22px rgba(255, 226, 160, 1))
+      drop-shadow(0 0 52px rgba(255, 180, 60, .8)); }
+}
+
+/* ---------- 中央圆形半透明卡片 ---------- */
+
+.cove-card {
+  position: absolute;
+  left: 50%;
+  top: 44%;
+  width: 66%;
+  aspect-ratio: 1 / 1;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 30%, rgba(255, 236, 200, .22), rgba(30, 22, 52, .52) 62%, rgba(20, 15, 38, .66));
+  border: 1px solid rgba(255, 232, 190, .45);
+  box-shadow: 0 18px 60px rgba(0, 0, 0, .45), inset 0 0 40px rgba(255, 220, 160, .12);
+  backdrop-filter: blur(9px) saturate(1.15);
+  -webkit-backdrop-filter: blur(9px) saturate(1.15);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 9%;
+  z-index: 4;
+  transition: opacity .28s ease, transform .28s ease;
+}
+.cove-card.is-hidden {
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(.86);
+  pointer-events: none;
+}
+
+.cove-card-inner {
+  width: 100%;
+  text-align: center;
+  color: var(--cove-text);
+}
+
+.cove-card-title {
+  font-size: clamp(14px, 4.2vw, 19px);
+  font-weight: 600;
+  letter-spacing: .14em;
+  margin-bottom: 10px;
+  color: #fff5e4;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, .5);
+}
+
+.cove-card-input {
+  width: 100%;
+  padding: 9px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 232, 190, .5);
+  background: rgba(12, 9, 24, .5);
+  color: var(--cove-text);
+  font-size: clamp(13px, 3.8vw, 16px);
+  text-align: center;
+  outline: none;
+  transition: border-color .2s, box-shadow .2s;
+}
+.cove-card-input::placeholder { color: rgba(255, 235, 205, .5); }
+.cove-card-input:focus {
+  border-color: var(--cove-gold);
+  box-shadow: 0 0 0 3px rgba(255, 212, 138, .2);
+}
+
+.cove-card-go {
+  margin-top: 10px;
+  padding: 8px 26px;
+  border: 0;
+  border-radius: 999px;
+  font-size: clamp(13px, 3.8vw, 16px);
+  font-weight: 700;
+  letter-spacing: .12em;
+  color: #35240c;
+  background: linear-gradient(135deg, #ffe2a8, var(--cove-gold-deep));
+  box-shadow: 0 6px 18px rgba(232, 168, 76, .35);
+  cursor: pointer;
+}
+.cove-card-go:active { transform: scale(.96); }
+.cove-card-go:disabled { opacity: .55; cursor: default; }
+
+.cove-deck-hint {
+  position: absolute;
+  left: 50%;
+  bottom: calc(16px + var(--cove-safe-bottom));
+  transform: translateX(-50%);
+  font-size: 12px;
+  color: rgba(255, 240, 214, .66);
+  background: rgba(14, 10, 26, .42);
+  border: 1px solid rgba(255, 232, 190, .18);
+  padding: 5px 14px;
+  border-radius: 999px;
+  white-space: nowrap;
+  pointer-events: none;
+  transition: opacity .3s ease;
+}
+.cove-deck-hint.is-hidden { opacity: 0; }
+
+.cove-deck-status {
+  position: absolute;
+  left: 50%;
+  top: calc(14px + var(--cove-safe-top));
+  transform: translateX(-50%);
+  max-width: 86%;
+  padding: 7px 16px;
+  border-radius: 999px;
+  font-size: 13px;
+  text-align: center;
+  background: rgba(14, 10, 26, .66);
+  border: 1px solid var(--cove-line);
+  color: var(--cove-text);
+  opacity: 0;
+  transition: opacity .25s ease;
+  pointer-events: none;
+  z-index: 6;
+}
+.cove-deck-status.is-on { opacity: 1; }
+.cove-deck-status.is-error { border-color: rgba(255, 140, 140, .6); color: #ffd0d0; }
+
+/* 离开沙盒 */
+.cove-exit {
+  position: absolute;
+  right: 12px;
+  top: calc(12px + var(--cove-safe-top));
+  z-index: 8;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 232, 190, .34);
+  background: rgba(14, 10, 26, .5);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: rgba(255, 240, 214, .88);
+  font-size: 12px;
+  letter-spacing: .08em;
+  cursor: pointer;
+}
+.cove-exit:active { transform: scale(.94); }
+
+/* 码头页的设置入口 (上传小人包) */
+.cove-deck-gear {
+  position: absolute;
+  right: 80px;
+  top: calc(12px + var(--cove-safe-top));
+  z-index: 8;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 232, 190, .34);
+  background: rgba(14, 10, 26, .5);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: rgba(255, 240, 214, .88);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.cove-deck-gear:active { transform: scale(.94); }
+
+/* ============================ 街景 ============================ */
+
+.cove-street { background: #05060a; }
+
+.cove-photo-wrap {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #05060a;
+}
+
+.cove-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center center;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity .35s ease;
+}
+.cove-photo.is-on { opacity: 1; }
+
+/* 底部压暗, 让控件和文字读得清 */
+.cove-photo-mask {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 42%;
+  background: linear-gradient(to bottom, rgba(4, 5, 10, 0) 0%, rgba(4, 5, 10, .45) 55%, rgba(4, 5, 10, .82) 100%);
+  pointer-events: none;
+}
+
+/* 「谁陪你出门」 */
+.cove-who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 12px;
+  color: rgba(255, 240, 214, .82);
+}
+.cove-who-label { white-space: nowrap; }
+.cove-who-select {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--cove-line);
+  background: rgba(14, 10, 26, .55);
+  color: var(--cove-text);
+  font-size: 12.5px;
+  font-family: inherit;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.cove-who-select:disabled { opacity: .5; }
+
+/* ---------- 走路小人（两个角色位: 你 + AI 陪走） ---------- */
+
+.cove-sprite {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  z-index: 3;
+  filter: drop-shadow(0 6px 12px rgba(0, 0, 0, .55));
+}
+.cove-sprite-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: bottom center;
+  transform-origin: bottom center;
+}
+.cove-sprite-shadow {
+  position: absolute;
+  left: 50%;
+  bottom: -3%;
+  transform: translateX(-50%);
+  width: 62%;
+  height: 6%;
+  min-height: 6px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, .55), rgba(0, 0, 0, 0) 70%);
+}
+
+/* ---------- 顶栏 ---------- */
+
+.cove-top {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(10px + var(--cove-safe-top));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  z-index: 5;
+}
+
+.cove-round-btn {
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 232, 190, .34);
+  background: rgba(14, 10, 26, .55);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: var(--cove-text);
+  font-size: 19px;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cove-round-btn:active { transform: scale(.93); }
+
+.cove-place-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: center;
+  font-size: 13px;
+  color: rgba(255, 243, 227, .92);
+  text-shadow: 0 2px 8px rgba(0, 0, 0, .8);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- 方位提示 ---------- */
+
+.cove-compass {
+  position: absolute;
+  left: 50%;
+  top: calc(58px + var(--cove-safe-top));
+  transform: translateX(-50%);
+  padding: 5px 16px;
+  border-radius: 999px;
+  font-size: 13px;
+  letter-spacing: .08em;
+  color: #fff3dd;
+  background: rgba(14, 10, 26, .6);
+  border: 1px solid var(--cove-line);
+  opacity: 0;
+  transition: opacity .18s ease;
+  pointer-events: none;
+  z-index: 5;
+}
+.cove-compass.is-on { opacity: 1; }
+
+/* ---------- 底部 ---------- */
+
+.cove-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 0 12px calc(12px + var(--cove-safe-bottom));
+  z-index: 5;
+}
+
+.cove-ask-log {
+  max-height: 30vh;
+  overflow-y: auto;
+  margin-bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  -webkit-overflow-scrolling: touch;
+}
+.cove-ask-log:empty { display: none; }
+
+.cove-ask-msg {
+  max-width: 84%;
+  padding: 8px 12px;
+  border-radius: 14px;
+  font-size: 13px;
+  line-height: 1.65;
+  background: rgba(16, 12, 30, .68);
+  border: 1px solid rgba(255, 232, 190, .22);
+  color: var(--cove-text);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+.cove-ask-msg.is-user {
+  align-self: flex-end;
+  background: rgba(255, 212, 138, .2);
+  border-color: rgba(255, 212, 138, .42);
+}
+.cove-ask-msg.is-error { border-color: rgba(255, 140, 140, .5); color: #ffd2d2; }
+
+.cove-bottom-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cove-ask-box {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 5px 5px 14px;
+  border-radius: 999px;
+  background: rgba(14, 10, 26, .62);
+  border: 1px solid rgba(255, 232, 190, .28);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+.cove-ask-box input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--cove-text);
+  font-size: 14px;
+  padding: 7px 0;
+}
+.cove-ask-box input::placeholder { color: rgba(255, 235, 205, .48); }
+.cove-ask-box button {
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 999px;
+  padding: 7px 15px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #35240c;
+  background: linear-gradient(135deg, #ffe2a8, var(--cove-gold-deep));
+  cursor: pointer;
+}
+
+.cove-forward {
+  flex: 0 0 auto;
+  width: 66px;
+  height: 66px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 232, 190, .42);
+  background: radial-gradient(circle at 38% 30%, rgba(255, 236, 200, .3), rgba(30, 22, 52, .68) 70%);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--cove-text);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
+}
+.cove-forward:active, .cove-forward.is-walking {
+  border-color: var(--cove-gold);
+  box-shadow: 0 0 0 3px rgba(255, 212, 138, .28), 0 8px 24px rgba(0, 0, 0, .45);
+}
+.cove-forward-icon { font-size: 17px; line-height: 1; }
+.cove-forward-label { font-size: 10px; letter-spacing: .06em; opacity: .85; }
+
+.cove-street-status {
+  margin-top: 7px;
+  text-align: center;
+  font-size: 12px;
+  color: rgba(255, 240, 214, .8);
+  text-shadow: 0 2px 8px rgba(0, 0, 0, .85);
+  min-height: 16px;
+  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cove-street-status.is-error { color: #ffc9c9; }
+
+/* ============================ 面板 ============================ */
+
+.cove-panel {
+  /* fixed: 面板已经挪到 body 层, 用 fixed 才不依赖任何祖先定位,
+     也不会被某个 .cove-screen(section) 的 display:none 连累 */
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: rgba(6, 5, 14, .72);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 16px;
+}
+.cove-panel[hidden] { display: none; }
+
+.cove-panel-box {
+  width: 100%;
+  max-width: 520px;
+  max-height: 78vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 18px;
+  background: var(--cove-glass-strong);
+  border: 1px solid var(--cove-line);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, .6);
+  overflow: hidden;
+}
+
+.cove-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px;
+  font-size: 15px;
+  font-weight: 600;
+  border-bottom: 1px solid rgba(255, 232, 190, .16);
+}
+.cove-panel-close {
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .08);
+  color: var(--cove-text);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.cove-panel-body {
+  padding: 14px 16px 18px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* 设置面板里的状态行 —— 上传提示写在这儿。
+   面板是 fixed 浮层 (z-index 20), 会盖住码头/街道的状态栏 (z-index 6),
+   上传反馈不写这儿的话用户在码头页传完什么反馈都看不到。 */
+.cove-pack-status {
+  display: none;
+  margin-bottom: 12px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  background: rgba(120, 220, 160, .16);
+  border: 1px solid rgba(120, 220, 160, .42);
+  color: #dcffe9;
+}
+.cove-pack-status.is-on { display: block; }
+.cove-pack-status.is-error {
+  background: rgba(255, 120, 120, .16);
+  border-color: rgba(255, 120, 120, .46);
+  color: #ffd8d8;
+}
+
+.cove-field-title {
+  font-size: 12px;
+  letter-spacing: .12em;
+  color: rgba(255, 232, 190, .66);
+  margin: 14px 0 8px;
+}
+.cove-field-title:first-child { margin-top: 0; }
+
+.cove-note {
+  font-size: 12px;
+  line-height: 1.75;
+  color: rgba(255, 240, 214, .72);
+}
+
+.cove-code {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, .35);
+  border: 1px solid rgba(255, 232, 190, .16);
+  font-size: 11px;
+  line-height: 1.7;
+  color: rgba(255, 240, 214, .8);
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
+
+/* ---------- 小人包列表 ---------- */
+
+.cove-pack-list { display: flex; flex-direction: column; gap: 6px; }
+
+.cove-pack-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 232, 190, .18);
+  background: rgba(255, 255, 255, .04);
+}
+.cove-pack-item.is-active {
+  border-color: var(--cove-gold);
+  background: rgba(255, 212, 138, .12);
+}
+.cove-pack-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cove-pack-item.is-active .cove-pack-name { color: var(--cove-gold); }
+.cove-pack-btn {
+  flex: 0 0 auto;
+  border: 1px solid rgba(255, 232, 190, .3);
+  background: transparent;
+  color: var(--cove-text);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.cove-pack-btn.is-danger { border-color: rgba(255, 140, 140, .45); color: #ffbdbd; }
+
+.cove-upload-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.cove-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 232, 190, .32);
+  background: transparent;
+  color: var(--cove-text);
+  font-size: 13px;
+  cursor: pointer;
+}
+.cove-btn-primary {
+  background: linear-gradient(135deg, #ffe2a8, var(--cove-gold-deep));
+  color: #35240c;
+  border-color: transparent;
+  font-weight: 600;
+}
+
+/* AI 那栏下面那行提示 (「一般不用传」) */
+.cove-upload-row + .cove-note { margin-top: 8px; }
+
+/* ---------- 指方向界面 ----------
+   用户原话: 「每个图还要按要求改名字, 再打个包, 上传?」
+   → 文件名认不出来的时候, 直接在界面上点一下方向。 */
+.cove-assign-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0;
+}
+.cove-assign-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 232, 190, .16);
+  background: rgba(255, 255, 255, .04);
+}
+.cove-assign-thumb {
+  flex: 0 0 auto;
+  width: 54px;
+  height: 54px;
+  object-fit: contain;
+  object-position: bottom center;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, .28);
+}
+.cove-assign-btns {
+  flex: 1 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cove-assign-btn {
+  border: 1px solid rgba(255, 232, 190, .28);
+  background: transparent;
+  color: var(--cove-text);
+  border-radius: 999px;
+  padding: 5px 11px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.cove-assign-btn.is-on {
+  background: linear-gradient(135deg, #ffe2a8, var(--cove-gold-deep));
+  border-color: transparent;
+  color: #35240c;
+  font-weight: 600;
+}
+.cove-assign-hint {
+  font-size: 12px;
+  line-height: 1.6;
+  color: rgba(120, 220, 160, .9);
+  margin-bottom: 10px;
+}
+.cove-assign-hint.is-error { color: #ffbdbd; }
+.cove-assign-ok { width: 100%; }
+.cove-assign-ok:disabled {
+  opacity: .4;
+  cursor: not-allowed;
+}
+
+/* ---------- 走路兜底: 没有走路帧时用站立图做起伏 ---------- */
+.cove-sprite-img.is-bob {
+  animation: coveSpriteBob 300ms ease-in-out infinite;
+}
+@keyframes coveSpriteBob {
+  0%, 100% { transform: translateY(0) scaleY(1); }
+  50% { transform: translateY(-1.5%) scaleY(.97); }
+}
+
+/* ---------- 收藏列表 ---------- */
+
+.cove-fav-list { display: flex; flex-direction: column; gap: 8px; }
+.cove-fav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 232, 190, .18);
+  background: rgba(255, 255, 255, .04);
+}
+.cove-fav-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  color: var(--cove-text);
+  font-size: 13px;
+  line-height: 1.5;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cove-fav-del {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 120, 120, .16);
+  color: #ffbcbc;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.cove-fav-empty { font-size: 13px; color: rgba(255, 240, 214, .6); }
+
+/* ============================ 小屏微调 ============================ */
+
+@media (max-height: 560px) {
+  .cove-card { width: 78%; top: 42%; }
+  .cove-ask-log { max-height: 22vh; }
+  .cove-forward { width: 56px; height: 56px; }
+}

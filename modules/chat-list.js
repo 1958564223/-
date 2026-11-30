@@ -177,6 +177,7 @@
       case 'npc-list-view':
         renderNpcListScreen();
         break;
+      // 云中漫步 (2026-12-01) 已改成独立 iframe 沙盒, 这里不再有它的视图。
     }
   }
 
