@@ -3883,46 +3883,51 @@ function showAlbumToast(msg) {
 }
 
 // --- Handle AI album result from parent ---
+// 🔴 2026-11-30: 修「相册有红点提示，进去却什么都没有」。
+//   父页面(自动相册)发的是 { type, photo: {...} } —— 内容在 e.data.photo 里,
+//   但这里的 handler 读的是 e.data.description / e.data.imageData (顶层),
+//   两个都不是 undefined 就是 undefined ⇒ 存进相册的记录
+//   description="" / imageData=null / tags=[] —— 也就是【有图位、没图、没字】。
+//   (手动「让TA发一张」走的是顶层字段, 所以那条路一直是对的 —— 只有自动相册坏)
+//   修法: 两种形状都认 (e.data.photo || e.data), 并按 id 去重/覆盖,
+//   这样父页面即使已经先落库了库, 这里再收一次也不会变成两张。
+function csAlbumUpsert(src) {
+  var photo = {
+    id: src.id || ('ap_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6)),
+    author: src.author || 'char',
+    timestamp: src.timestamp || Date.now(),
+    description: src.description || '',
+    imageData: src.imageData || null,
+    type: src.imageData ? 'ai_gen' : 'text',
+    tags: src.tags || [],
+    imagePrompt: src.imagePrompt || ''
+  };
+  var photos = getAlbumPhotos();
+  var existing = photos.find(function(p) { return p.id === photo.id; });
+  if (existing) {
+    Object.assign(existing, photo);
+  } else {
+    photos.push(photo);
+  }
+  saveAlbumPhotos(photos);
+  renderAlbumList();
+  return photo;
+}
+
 window.addEventListener('message', function(e) {
   if (e.data && e.data.type === 'coupleSpaceAlbumAiResult') {
     if (e.data.error) {
       showAlbumToast('生成失败，请重试');
       return;
     }
-    var photo = {
-      id: 'ap_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
-      author: 'char',
-      timestamp: Date.now(),
-      description: e.data.description || '',
-      imageData: e.data.imageData || null,
-      type: e.data.imageData ? 'ai_gen' : 'text',
-      tags: e.data.tags || [],
-      imagePrompt: e.data.imagePrompt || ''
-    };
-    var photos = getAlbumPhotos();
-    photos.push(photo);
-    saveAlbumPhotos(photos);
-    renderAlbumList();
+    var photo = csAlbumUpsert(e.data.photo || e.data);
     showAlbumToast((csCharName || 'TA') + '发了一张照片');
   }
 
   if (e.data && e.data.type === 'coupleSpaceAlbumAutoResult') {
     // Same as above but for auto/scheduled posts
     if (e.data.error) return;
-    var photo = {
-      id: 'ap_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
-      author: 'char',
-      timestamp: Date.now(),
-      description: e.data.description || '',
-      imageData: e.data.imageData || null,
-      type: e.data.imageData ? 'ai_gen' : 'text',
-      tags: e.data.tags || [],
-      imagePrompt: e.data.imagePrompt || ''
-    };
-    var photos = getAlbumPhotos();
-    photos.push(photo);
-    saveAlbumPhotos(photos);
-    renderAlbumList();
+    csAlbumUpsert(e.data.photo || e.data);
   }
 
   // Album comment result from parent
@@ -11484,6 +11489,16 @@ function resetFinPrompt() {
   notifyFinSettingsChanged();
   showFinToast('已重置为默认');
 }
+
+// 🔴 2026-11-30: 加载完主动向父页面要一次 init。
+//   父页面原来只在 iframe.onload 时下发 coupleSpaceInit, 但切换伴侣时
+//   iframe.src 被赋成同一个值、不一定重载 → onload 不触发 → currentCharId 停在旧角色,
+//   导致新角色的相册照片被写进上一个角色的相册(新相册一片空白, 却有红点)。
+//   这个握手让父页面在任何情况下都能把当前角色重新告诉 iframe。
+window.addEventListener('load', function() {
+  try { window.parent.postMessage({ type: 'coupleSpaceReady' }, '*'); }
+  catch (e) { /* 独立打开时没有父页面, 忽略 */ }
+});
 </script>
 </body>
 </html>

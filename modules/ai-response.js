@@ -877,6 +877,23 @@ ${interjectionList}
     }
   }
 
+  /**
+   * 保证情侣空间内容【真的进了提示词】。
+   *
+   * 🔴 2026-11-30: 用户反馈「明明有情侣空间内容注入, AI 却完全不知道自己在情侣空间里写了啥」。
+   *   原因之一: 用户如果用了【自定义提示词】, 而自定义提示词里没有 {{coupleSpaceContext}}
+   *   这个占位符 (默认提示词里有, 自定义的一般没有) → replaceTemplateVars 替换不到 →
+   *   整段内容凭空消失, 而且没有任何报错。
+   *   这里做兜底: 如果最终提示词里找不到这段内容, 就直接追加到末尾。
+   */
+  function ensureCoupleSpaceContextInjected(systemPrompt, coupleSpaceContext) {
+    if (!coupleSpaceContext || !String(coupleSpaceContext).trim()) return systemPrompt;
+    const sp = String(systemPrompt || '');
+    if (sp.includes(coupleSpaceContext)) return sp;
+    console.log('[情侣空间内容注入] 提示词里没有占位符, 已直接追加到末尾');
+    return sp + '\n\n' + coupleSpaceContext;
+  }
+
   function getImagePromptField(msgData) {
     return String(msgData?.prompt || msgData?.image_prompt || msgData?.description || msgData?.content || '').trim();
   }
@@ -4525,124 +4542,17 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
             }
           }
 
-          // 情侣空间内容注入（日记等功能内容）
-          if (chat.settings.enableCoupleSpaceContent) {
-            const coupleSpaces = getCoupleSpaces();
-            const hasCoupleSpace = coupleSpaces.find(s => s.charId === chatId);
-            if (hasCoupleSpace) {
-              // --- 日记功能上下文 ---
-              try {
-                const diaries = JSON.parse(localStorage.getItem('coupleDiaries_' + chatId) || '[]');
-                const diarySettings = JSON.parse(localStorage.getItem('coupleDiarySettings_' + chatId) || '{}');
-                const userDiaryCount = diarySettings.visibleUserDiaryCount || 3;
-                const charDiaryCount = diarySettings.visibleCharDiaryCount || 3;
-
-                // 今天是否已写日记
-                const todayStr = new Date().toISOString().split('T')[0];
-                const charDiariesToday = diaries.filter(d => d.author === 'char' && new Date(d.timestamp).toISOString().split('T')[0] === todayStr);
-                const wroteToday = charDiariesToday.length > 0;
-
-                coupleSpaceContext += `\n## 情侣空间 - 日记\n`;
-                coupleSpaceContext += `你和${myNickname}的情侣空间里有一个共享日记本，你们都可以写日记，也可以给对方的日记写评语。\n`;
-                coupleSpaceContext += `- 今天你${wroteToday ? '已经写过日记了，一天只能写一篇。' : '还没有写日记。'}\n`;
-
-                // 用户的日记（角色可见）
-                const userDiaries = diaries.filter(d => d.author === 'user').slice(-userDiaryCount);
-                if (userDiaries.length > 0) {
-                  coupleSpaceContext += `\n### ${myNickname}的日记（最近${userDiaryCount}篇）\n`;
-                  userDiaries.forEach(d => {
-                    const moodText = d.mood ? `(心情: ${d.mood})` : '';
-                    const preview = (d.content || '').substring(0, 120);
-                    coupleSpaceContext += `- [${new Date(d.timestamp).toLocaleDateString('zh-CN')}]《${d.title}》${moodText}: "${preview}..."\n`;
-                    if (d.comments && d.comments.length > 0) {
-                      d.comments.forEach(c => {
-                        const cName = c.author === 'char' ? chat.name : myNickname;
-                        coupleSpaceContext += `  评语 (${cName}): ${c.content}\n`;
-                      });
-                    }
-                  });
-                }
-
-                // 角色自己的日记
-                const charDiaries = diaries.filter(d => d.author === 'char').slice(-charDiaryCount);
-                if (charDiaries.length > 0) {
-                  coupleSpaceContext += `\n### 你写的日记（最近${charDiaryCount}篇）\n`;
-                  charDiaries.forEach(d => {
-                    const moodText = d.mood ? `(心情: ${d.mood})` : '';
-                    const preview = (d.content || '').substring(0, 120);
-                    coupleSpaceContext += `- [${new Date(d.timestamp).toLocaleDateString('zh-CN')}]《${d.title}》${moodText}: "${preview}..."\n`;
-                    if (d.comments && d.comments.length > 0) {
-                      d.comments.forEach(c => {
-                        const cName = c.author === 'char' ? chat.name : myNickname;
-                        coupleSpaceContext += `  评语 (${cName}): ${c.content}\n`;
-                      });
-                    }
-                  });
-                }
-
-                coupleSpaceContext += `你可以在对话中自然地提及日记里的内容。\n`;
-              } catch(e) {}
-
-              // 日记自动写入设置感知
-              try {
-                const diarySettings = JSON.parse(localStorage.getItem('coupleDiarySettings_' + chatId) || '{}');
-                if (diarySettings.autoEnabled || diarySettings.aiDecide) {
-                  coupleSpaceContext += `- 你有在情侣空间写日记的习惯。\n`;
-                }
-              } catch(e) {}
-
-              // --- 相册功能上下文 ---
-              try {
-                const albumPhotos = JSON.parse(localStorage.getItem('coupleAlbum_' + chatId) || '[]');
-                const albumSettings = JSON.parse(localStorage.getItem('coupleAlbumSettings_' + chatId) || '{}');
-                const visibleUserPhotoCount = albumSettings.visibleUserPhotoCount || 3;
-                const visibleCharPhotoCount = albumSettings.visibleCharPhotoCount || 3;
-
-                coupleSpaceContext += `\n## 情侣空间 - 相册\n`;
-                coupleSpaceContext += `你和${myNickname}的情侣空间里有一个共享相册，你们都可以上传照片和配文，也可以给对方的照片写评论。\n`;
-
-                // 用户的照片
-                const userPhotos = albumPhotos.filter(p => p.author === 'user').slice(-visibleUserPhotoCount);
-                if (userPhotos.length > 0) {
-                  coupleSpaceContext += `\n### ${myNickname}发的照片（最近${visibleUserPhotoCount}张）\n`;
-                  userPhotos.forEach(p => {
-                    const dateStr = new Date(p.timestamp).toLocaleDateString('zh-CN');
-                    const typeLabel = p.type === 'local' ? '📷' : '📝';
-                    const tags = p.tags && p.tags.length > 0 ? ' #' + p.tags.join(' #') : '';
-                    coupleSpaceContext += `- [${dateStr}] ${typeLabel} "${p.description || '(无描述)'}${tags}"\n`;
-                    if (p.comments && p.comments.length > 0) {
-                      p.comments.forEach(c => {
-                        const cName = c.author === 'char' ? chat.name : myNickname;
-                        coupleSpaceContext += `  评论 (${cName}): ${c.content}\n`;
-                      });
-                    }
-                  });
-                }
-
-                // 角色自己的照片
-                const charPhotos = albumPhotos.filter(p => p.author === 'char').slice(-visibleCharPhotoCount);
-                if (charPhotos.length > 0) {
-                  coupleSpaceContext += `\n### 你发的照片（最近${visibleCharPhotoCount}张）\n`;
-                  charPhotos.forEach(p => {
-                    const dateStr = new Date(p.timestamp).toLocaleDateString('zh-CN');
-                    const tags = p.tags && p.tags.length > 0 ? ' #' + p.tags.join(' #') : '';
-                    coupleSpaceContext += `- [${dateStr}] "${p.description || '(无描述)'}${tags}"\n`;
-                    if (p.comments && p.comments.length > 0) {
-                      p.comments.forEach(c => {
-                        const cName = c.author === 'char' ? chat.name : myNickname;
-                        coupleSpaceContext += `  评论 (${cName}): ${c.content}\n`;
-                      });
-                    }
-                  });
-                }
-
-                coupleSpaceContext += `你可以在对话中自然地提及相册里的照片。\n`;
-
-                // 相册自动发布设置感知
-                if (albumSettings.autoEnabled || albumSettings.aiDecide) {
-                  coupleSpaceContext += `- 你有在情侣空间相册发照片的习惯。\n`;
-                }
-              } catch(e) {}
+          // 情侣空间内容注入
+          // 🔴 2026-11-30: 原来这里只注入【日记】和【相册】两项 (其余 10 个功能从来没进来过),
+          //   而且被 chat.settings.enableCoupleSpaceContent 一个开关整体卡住。
+          //   现在交给 modules/couple-space-context.js: 按【这个角色真正开通了哪些情侣空间功能】
+          //   把内容都注进去 —— 包括"你自己写了什么"。
+          if (window.CoupleSpaceContext && typeof window.CoupleSpaceContext.build === 'function') {
+            try {
+              const csContent = window.CoupleSpaceContext.build(chat, { myNickname: myNickname });
+              if (csContent) coupleSpaceContext += csContent;
+            } catch (e) {
+              console.warn('[情侣空间内容注入] 失败:', (e && e.message) || e);
             }
           }
 
@@ -4762,6 +4672,10 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
           }
 
           systemPrompt = processPromptWithSettings(systemPrompt, 'single');
+
+          // 🔴 2026-11-30: 自定义提示词里没有 {{coupleSpaceContext}} 占位符时, 直接追加,
+          //   保证情侣空间内容【真的进了提示词】(原来是无声丢失)。
+          systemPrompt = ensureCoupleSpaceContextInjected(systemPrompt, coupleSpaceContext);
 
           // 第二阶段: 语音控制协议 (硬编码拼在预设之后, 对自定义 prompt 用户同样生效)
           systemPrompt += buildChatTtsExpressionPromptBlock(chat);
@@ -8500,7 +8414,10 @@ ${linkedContents}
         'synthMusicInstruction': '',
         'narratorInstruction': '',
         'kinshipContext': '',
-        'coupleSpaceContext': '',
+        // 🔴 2026-11-30: 推进路径原来写死 '' —— 按「推进」主动说话时, AI 完全不知道情侣空间里有什么。
+        'coupleSpaceContext': (window.CoupleSpaceContext && typeof window.CoupleSpaceContext.build === 'function')
+          ? (window.CoupleSpaceContext.build(chat, { myNickname: myNickname }) || '')
+          : '',
         'bilingualModeContext': '',
         'thoughtsPrompt': '',
         'bilingualAlertText': '',
@@ -8519,6 +8436,9 @@ ${linkedContents}
       let systemPrompt = replaceTemplateVars(systemPromptTemplate, contextMapPropel);
 
       systemPrompt = processPromptWithSettings(systemPrompt, 'single');
+
+      // 🔴 2026-11-30: 自定义提示词没有占位符时兜底追加 (同单聊路径)
+      systemPrompt = ensureCoupleSpaceContextInjected(systemPrompt, contextMapPropel.coupleSpaceContext);
 
       // 2026-07-04 补：推进模式（propel，按"推进"按钮触发的主动发言）也要注入热点日报
       const hotNewsContextPropel = await getHotNewsContextForPrompt(chat);

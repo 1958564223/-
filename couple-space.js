@@ -182,7 +182,7 @@ async function getCoupleSpaceApiConfig() {
 function sendOrSaveCoupleSpaceData(charId, msgObj, storageKey, itemToSave) {
   const iframe = document.getElementById('couple-space-iframe');
   const isIframeOpenForThisChar = iframe && iframe.src && iframe.src.includes('330--main/index.html') && localStorage.getItem('coupleSpaceLastId') === charId;
-  
+
   if (isIframeOpenForThisChar && iframe.contentWindow) {
     try {
       iframe.contentWindow.postMessage(msgObj, '*');
@@ -203,6 +203,67 @@ function sendOrSaveCoupleSpaceData(charId, msgObj, storageKey, itemToSave) {
       markCoupleSpaceUnread(charId, storageKey, itemToSave.timestamp || itemToSave.createdAt || Date.now());
     } catch(e) { console.error('markCoupleSpaceUnread error:', e); }
   }
+}
+
+// 🔴 2026-11-30: 情侣空间数据的【可靠落库】工具 —— 先写 localStorage, 再通知 iframe。
+//
+//   【为什么相册要单独走这个】
+//   sendOrSaveCoupleSpaceData 是「二选一」: iframe 开着就只 postMessage, 不落库;
+//   不开才落库。⇒ iframe 开着时, 只要消息没被 iframe 收到(它还没加载完 /
+//   正在重载 / currentCharId 还是上一个角色), 这条数据就【永久丢了】,
+//   但红点已经记上了 —— 于是用户看到「有更新提示, 进去什么都没有」。
+//
+//   【这里的关键】
+//   父页面永远先把数据写进 localStorage(带 id 去重), 再发消息让 iframe 刷新;
+//   iframe 收到后按 id 覆盖, 不会变成两张。
+//   未读红点也只在【真的落库成功】之后才记 —— 不再出现「有红点但没内容」。
+function persistCoupleSpaceItem(charId, storageKey, item) {
+  try {
+    const items = JSON.parse(localStorage.getItem(storageKey + charId) || '[]');
+    if (!Array.isArray(items)) return false;
+    let merged = false;
+    if (item && item.id) {
+      const idx = items.findIndex(x => x && x.id === item.id);
+      if (idx >= 0) { items[idx] = item; merged = true; }
+    }
+    if (!merged) items.push(item);
+    localStorage.setItem(storageKey + charId, JSON.stringify(items));
+    return true;
+  } catch (e) {
+    console.error('[情侣空间] 落库失败:', (e && e.message) || e);
+    return false;
+  }
+}
+
+/**
+ * 保存一张相册照片: 先落库 → 再通知 iframe → 最后才记未读。
+ * @param {string} charId
+ * @param {object} photo   完整的照片对象(必须带 id)
+ * @param {string} msgType 通知 iframe 用的消息类型
+ */
+function saveCoupleSpaceAlbumPhoto(charId, photo, msgType) {
+  if (!photo) return false;
+
+  const saved = persistCoupleSpaceItem(charId, 'coupleAlbum_', photo);
+
+  const iframe = document.getElementById('couple-space-iframe');
+  const iframeOpen = iframe && iframe.src && iframe.src.includes('330--main/index.html')
+    && localStorage.getItem('coupleSpaceLastId') === charId;
+  if (iframeOpen && iframe.contentWindow) {
+    try {
+      iframe.contentWindow.postMessage({ type: msgType, photo: photo }, '*');
+    } catch (e) { console.error('[情侣空间相册] 通知 iframe 失败:', e); }
+  }
+
+  // 只有真的落库了才记未读 —— 不再出现「有红点但点进去什么都没有」
+  if (saved) {
+    try {
+      markCoupleSpaceUnread(charId, 'coupleAlbum_', photo.timestamp || Date.now());
+    } catch (e) { console.error('markCoupleSpaceUnread error:', e); }
+  } else {
+    console.error('[情侣空间相册] 落库失败, 未记录未读标记');
+  }
+  return saved;
 }
 
 // 通用定时补执行工具：检查今天是否已过设定时间但还没执行过，如果是则立即补执行
@@ -635,21 +696,39 @@ function enterCoupleSpace(charId) {
   const userAvatar = chat ? (chat.settings.myAvatar || state.qzoneSettings.avatar || defaultAvatar) : defaultAvatar;
   const iframe = document.getElementById('couple-space-iframe');
   iframe.src = '330--main/index.html';
-  iframe.onload = function() {
-    const spaces = getCoupleSpaces();
-    const space = spaces.find(s => s.charId === charId);
-    iframe.contentWindow.postMessage({
-      type: 'coupleSpaceInit',
-      charId: charId,
-      charName: charName,
-      charAvatar: charAvatar,
-      userName: userNickname,
-      userAvatar: userAvatar,
-      createdAt: space ? space.createdAt : Date.now()
-    }, '*');
-    // 同步未读状态给 iframe,触发项目标题红点渲染
-    _csNotifyIframeUnread(charId);
+
+  // 🔴 2026-11-30: currentCharId 的下发原来只挂在 iframe.onload 上。
+  //   问题: 切换伴侣时 iframe.src 被赋成【和上次一模一样的值】'330--main/index.html',
+  //   浏览器不一定会重新加载 → onload 不触发 → coupleSpaceInit 不重发
+  //   → iframe 里的 currentCharId 还停在【上一个角色】。
+  //   而父页面这边 localStorage 'coupleSpaceLastId' 已经换成新角色了
+  //   ⇒ 自动相册给新角色发的照片, 被 iframe 存进了【上一个角色】的相册
+  //   ⇒ 新角色的相册一片空白, 却有红点提示。
+  //   修法: ① 下发逻辑抽成 pushInit, onload 时调 + 立刻也调一次(覆盖没重载的情况);
+  //        ② iframe 加载完主动发 'coupleSpaceReady', 父页面收到再补发一次 init(握手, 兜底)。
+  const pushInit = function() {
+    try {
+      const spaces = getCoupleSpaces();
+      const space = spaces.find(s => s.charId === charId);
+      iframe.contentWindow.postMessage({
+        type: 'coupleSpaceInit',
+        charId: charId,
+        charName: charName,
+        charAvatar: charAvatar,
+        userName: userNickname,
+        userAvatar: userAvatar,
+        createdAt: space ? space.createdAt : Date.now()
+      }, '*');
+      // 同步未读状态给 iframe,触发项目标题红点渲染
+      _csNotifyIframeUnread(charId);
+    } catch (err) {
+      console.error('[情侣空间] 下发 init 失败:', (err && err.message) || err);
+    }
   };
+  iframe.onload = pushInit;
+  // iframe 没重新加载时 onload 不会触发 —— 这里立刻补发一次
+  try { pushInit(); } catch (e) { /* iframe 还没就绪, 交给 onload / ready 握手 */ }
+
   showScreen('couple-space-screen');
 }
 
@@ -661,6 +740,32 @@ function closeCoupleSpace() {
 window.addEventListener('message', function(e) {
   if (e.data === 'closeCoupleSpace') closeCoupleSpace();
   if (e.data === 'coupleSpaceSwitchPartner') showCoupleSpaceSelect('list');
+
+  // 🔴 2026-11-30: iframe 加载完主动要数据 —— 父页面补发一次 init。
+  //   解决「切伴侣时 iframe 没重载 → currentCharId 停在旧角色」的问题。
+  if (e.data && e.data.type === 'coupleSpaceReady') {
+    try {
+      const lastId = localStorage.getItem('coupleSpaceLastId');
+      const iframeEl = document.getElementById('couple-space-iframe');
+      if (lastId && iframeEl && iframeEl.contentWindow && state.chats[lastId]) {
+        const chat = state.chats[lastId];
+        const spaces = getCoupleSpaces();
+        const space = spaces.find(s => s.charId === lastId);
+        iframeEl.contentWindow.postMessage({
+          type: 'coupleSpaceInit',
+          charId: lastId,
+          charName: chat.name || '',
+          charAvatar: chat.settings.aiAvatar || defaultAvatar,
+          userName: chat.settings.myNickname || '我',
+          userAvatar: chat.settings.myAvatar || state.qzoneSettings.avatar || defaultAvatar,
+          createdAt: space ? space.createdAt : Date.now()
+        }, '*');
+        _csNotifyIframeUnread(lastId);
+      }
+    } catch (err) {
+      console.error('[情侣空间] ready 握手失败:', (err && err.message) || err);
+    }
+  }
 
   // --- 未读红点:iframe 通知父页面把某个 feature 标为已读 ---
   if (e.data && e.data.type === 'coupleSpaceFeatureRead') {
@@ -1703,13 +1808,20 @@ async function handleCoupleSpaceAlbumAiRequest(data) {
       }
     }
 
-    iframe.contentWindow.postMessage({
-      type: 'coupleSpaceAlbumAiResult',
-      description: result.description,
+    // 🔴 2026-11-30: 手动「让TA发一张」也改成【父页面落库 + 通知 iframe】。
+    //   改前只 postMessage 给 iframe, iframe 那边收到才存 —— 一旦没收到就丢了,
+    //   而红点已经记上。现在父页面先把照片写进 localStorage, 再让 iframe 刷新显示。
+    const photo = {
+      id: 'ap_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
+      author: 'char',
+      timestamp: Date.now(),
+      description: result.description || '',
       imageData: imageData,
-      imagePrompt: result.imagePrompt,
-      tags: result.tags || []
-    }, '*');
+      type: imageData ? 'ai_gen' : 'text',
+      tags: result.tags || [],
+      imagePrompt: result.imagePrompt || ''
+    };
+    saveCoupleSpaceAlbumPhoto(data.charId, photo, 'coupleSpaceAlbumAiResult');
   } catch(err) {
     console.error('Album AI error:', err);
     iframe.contentWindow.postMessage({ type: 'coupleSpaceAlbumAiResult', error: true }, '*');
@@ -1985,10 +2097,10 @@ async function triggerAutoAlbumPost(charId, isTimer = false) {
       imagePrompt: result.imagePrompt || ''
     };
 
-    sendOrSaveCoupleSpaceData(charId, {
-      type: 'coupleSpaceAlbumAutoResult',
-      photo: newPhoto
-    }, 'coupleAlbum_', newPhoto);
+    // 🔴 2026-11-30: 改走 saveCoupleSpaceAlbumPhoto —— 先落库再通知 iframe。
+    //   改前走 sendOrSaveCoupleSpaceData(只 postMessage 不落库), iframe 一旦没收到
+    //   这条动态就永久丢了, 但红点已经记上 ⇒ 「有更新提示, 进去什么都没有」。
+    saveCoupleSpaceAlbumPhoto(charId, newPhoto, 'coupleSpaceAlbumAutoResult');
   } catch(err) {
     console.error('Auto album post failed:', err);
   }

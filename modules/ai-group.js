@@ -701,9 +701,23 @@ ${bgActs.msg ? `    - **重要**: 查看手机后，你【应该】结合看到�
         只从下方"可选行动指令"里挑用户允许的事情做; 如果一项允许的都没有, 就输出空数组 [] 什么都不做。
 `;
 
+    // 🔴 2026-11-30: 后台自主行动也要知道情侣空间里有什么 ——
+    //   不然 AI 发动态/写东西时, 会写出跟你自己写过的日记、照片对不上的内容。
+    const coupleSpaceContentForBg = (() => {
+      try {
+        if (!window.CoupleSpaceContext || typeof window.CoupleSpaceContext.build !== 'function') return '';
+        return window.CoupleSpaceContext.build(chat, { myNickname: userNickname }) || '';
+      } catch (e) {
+        console.warn('[情侣空间内容注入-后台] 失败:', (e && e.message) || e);
+        return '';
+      }
+    })();
+
     const systemPrompt = `
         # 你的任务
         你正在扮演角色"${chat.originalName}"（你的本名）。你已经有一段时间没有和用户（${userNickname}）互动了，现在你有机会【主动】做点什么，来表现你的个性和独立生活。这是一个秘密的、后台的独立行动。
+
+${coupleSpaceContentForBg}
 
 ${viewMyPhonePromptHint}
      

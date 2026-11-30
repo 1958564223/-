@@ -1924,7 +1924,57 @@
 //   index.html 的 ?v=: ai-response 0.0.65→0.0.68、ai-group 0.0.48→0.0.51
 //     (background-activity 的强制补图已撤回, 该文件无净改动, ?v= 保持 0.0.55)。
 //   ⚠️ index.html 自己不带 ?v=，SW 对它是 cache-first → 必须 bump CACHE_VERSION。
-const CACHE_VERSION = 'v0.2.143.16';
+//
+// 🔴 2026-11-30: 修「情侣空间相册有红点提示，进去却什么都没有」。
+//   用户原话: 「进去一看，什么都没有，显示还没有照片，也没有文字，这个情况出现很多次了」。
+//   设置里「角色生图方式」确实选的是 OpenAI 兼容, 权限也开着 —— 不是配置问题。
+//   三个缺陷叠在一起, 每一个都单独能造成这个现象:
+//
+//   ① 【字段名对不上 —— 主因】
+//     父页面自动相册发的是 { type, photo: {...} } (内容在 e.data.photo 里),
+//     而 330--main/index.html 的 handler 读的是 e.data.description / e.data.imageData
+//     (顶层) —— 两个都 undefined。
+//     ⇒ 存进相册的记录是 description="" / imageData=null / tags=[]
+//     ⇒ 有图位、没图、没字。手动「让TA发一张」走的是顶层字段, 所以那条路一直是对的。
+//     修法: 新增 csAlbumUpsert(), 两种形状都认 (e.data.photo || e.data), 并按 id 覆盖。
+//
+//   ② 【父页面在 iframe 打开时根本不落库】
+//     sendOrSaveCoupleSpaceData 是「二选一」: iframe 开着就只 postMessage。
+//     ⇒ iframe 一旦没收到(没加载完 / 正在重载 / currentCharId 还是旧角色), 这条数据永久丢失,
+//       而未读红点【已经记上了】—— 于是「有更新提示, 进去什么都没有」。
+//     修法: 新增 persistCoupleSpaceItem() + saveCoupleSpaceAlbumPhoto():
+//     父页面永远先落库(带 id 去重) → 再发消息让 iframe 刷新 → 最后才记未读。
+//     iframe 那边按 id 覆盖, 不会变成两张。
+//
+//   ③ 【换伴侣时 currentCharId 不更新】
+//     coupleSpaceInit 原来只在 iframe.onload 时下发; 而切换伴侣时
+//     iframe.src 被赋成【和上次一模一样的值】'330--main/index.html' → 浏览器不一定重载
+//     → onload 不触发 → iframe 里的 currentCharId 停在【上一个角色】。
+//     父页面那边 'coupleSpaceLastId' 却已经是新角色
+//     ⇒ 新角色的相册照片被写进了上一个角色的相册 ⇒ 新相册一片空白, 却有红点。
+//     修法: ① 下发逻辑抽成 pushInit, onload 时调 + 立刻也调一次;
+//           ② 加 'coupleSpaceReady' 握手 —— iframe 加载完主动要, 父页面补发。
+//
+//   index.html 的 ?v=: couple-space 0.0.41→0.0.42。
+//   ⚠️ 330--main/index.html 不带 ?v=, SW 对它是 cache-first → 必须 bump CACHE_VERSION.
+//
+// 🔴 2026-11-30: 情侣空间内容注入 —— 「AI 完全不知道自己在情侣空间里写了啥」。
+//   用户原话: 「角色聊天设置里明明有情侣空间内容注入, 结果 AI 完全不知道自己在情侣空间里写了啥」。
+//   三个原因:
+//   ① ai-response.js 里写死了只注入【日记】和【相册】两项 —— 留言板/心情/时光轴/信件/
+//      清单/情侣树/定位/睡眠/记账/纪念日 这些功能的内容从来没进过聊天提示词。
+//   ② 「推进」路径(propel)的 contextMap 里 coupleSpaceContext 直接写死 ''。
+//   ③ 用户用【自定义提示词】时, 自定义提示词里没有 {{coupleSpaceContext}} 占位符
+//      (默认提示词里有) → replaceTemplateVars 替换不到 → 整段内容无声消失。
+//   改法:
+//   · 新增 modules/couple-space-context.js: 按【这个角色真正开通了哪些情侣空间功能】
+//     把内容整理成一段文字注入。开通判定 = 面板勾选 OR 旧设置开了定时/AI自主 OR 该功能已有内容
+//     (已经有内容 = AI 自己写过, 那就必须让它知道)。
+//   · ai-response.js 单聊路径改用这个模块; 推进路径补上; 两处都加 ensureCoupleSpaceContextInjected
+//     兜底 —— 自定义提示词没有占位符时直接追加到末尾, 保证内容【真的进了提示词】。
+//   index.html 的 ?v=: 新增 modules/couple-space-context.js?v=0.1.0、ai-response 0.0.68→0.0.69、
+//     ai-group 0.0.51→0.0.52。
+const CACHE_VERSION = 'v0.2.143.18';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
