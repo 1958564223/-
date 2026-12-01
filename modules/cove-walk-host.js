@@ -442,16 +442,54 @@
     var c = coveAiChat();
     var m = d && d.message;
     if (!c || !m || !String(m.content || '').trim()) return;
-    try {
-      if (global.messageStore && typeof global.messageStore.addMessageToChat === 'function') {
-        global.messageStore.addMessageToChat(c, {
-          role: m.role === 'assistant' ? 'assistant' : 'user',
-          content: String(m.content || ''),
-          timestamp: Number(m.timestamp) || Date.now(),
-          senderName: m.senderName || c.name || ''
-        }).catch(function () { /* 存不下也不能影响街景 */ });
+
+    var isAi = m.role === 'assistant';
+    var chatId = String(c.id || '');
+    var payload = {
+      role: isAi ? 'assistant' : 'user',
+      content: String(m.content || ''),
+      timestamp: Number(m.timestamp) || Date.now(),
+      senderName: m.senderName || (isAi
+        ? (c.name || '')
+        : String((c.settings && c.settings.myNickname) || '我'))
+    };
+
+    (async function () {
+      var saved = null;
+
+      // ① 进 store（外面看得见、下次接得上茬）
+      try {
+        if (global.messageStore && typeof global.messageStore.addMessageToChat === 'function') {
+          saved = await global.messageStore.addMessageToChat(c, payload);
+        }
+      } catch (e) { /* 存不下也不能影响街景 */ }
+
+      // ② 没有 store 就落内存
+      if (!saved) {
+        try {
+          if (!Array.isArray(c.history)) c.history = [];
+          c.history.push(payload);
+          saved = payload;
+        } catch (e) { /* noop */ }
       }
-    } catch (e) { /* noop */ }
+
+      // ③ 🔴 关键: 光写 store 界面不会动 —— 主聊天每条消息都是
+      //    addMessageToChat() 之后紧跟 appendMessage() 才画到屏幕上。
+      //    2026-12-01 用户实测「旅行社里的对话没能写回主聊天」,
+      //    数据其实进了库, 是这一句漏了, 退出街景看到的还是旧画面。
+      if (!saved) return;
+      try {
+        var viewing = false;
+        try {
+          var screen = document.getElementById('chat-interface-screen');
+          viewing = !!(screen && screen.classList.contains('active') &&
+            String(state.activeChatId || '') === chatId);
+        } catch (e) { viewing = false; }
+        if (viewing && typeof global.appendMessage === 'function') {
+          global.appendMessage(saved, c);
+        }
+      } catch (e) { /* noop */ }
+    })();
   }
 
   // ---------------------------------------------------------------- 开 / 关
