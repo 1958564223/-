@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="color-scheme" content="dark">
+<meta name="referrer" content="no-referrer">
+<title>云中漫步 · 360 全景 demo</title>
+<style>
+  :root {
+    --bg: #0a0c10;
+    --panel: rgba(16, 19, 26, 0.86);
+    --line: rgba(255, 255, 255, 0.12);
+    --fg: #f2f4f8;
+    --dim: #9aa4b4;
+    --accent: #7fd1c1;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: var(--bg); color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    overscroll-behavior: none;
+  }
+  body { display: flex; flex-direction: column; }
+
+  /* ---------- 顶栏 ---------- */
+  .top {
+    flex: 0 0 auto; display: flex; gap: 8px; align-items: center;
+    padding: calc(env(safe-area-inset-top) + 10px) 12px 10px;
+    background: var(--panel); border-bottom: 1px solid var(--line);
+  }
+  .top input {
+    flex: 1 1 auto; min-width: 0; height: 38px; padding: 0 12px;
+    font-size: 16px; color: var(--fg);
+    background: rgba(255,255,255,0.07); border: 1px solid var(--line);
+    border-radius: 10px; outline: none;
+  }
+  .top input:focus { border-color: var(--accent); }
+  .top button {
+    flex: 0 0 auto; height: 38px; padding: 0 16px; font-size: 15px;
+    color: #06110f; background: var(--accent); border: 0; border-radius: 10px;
+    cursor: pointer; font-weight: 600;
+  }
+  .top button:active { opacity: .7; }
+  .chips { display: flex; gap: 6px; padding: 8px 12px 0; flex-wrap: wrap; }
+  .chip {
+    font-size: 13px; padding: 5px 11px; border-radius: 999px;
+    background: rgba(255,255,255,0.08); border: 1px solid var(--line);
+    color: var(--dim); cursor: pointer;
+  }
+  .chip:active { color: var(--fg); }
+
+  /* ---------- 画面 ---------- */
+  .stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+  #pano {
+    width: 100%; height: 100%; display: block;
+    touch-action: none; cursor: grab; background: #05070a;
+  }
+  #pano:active { cursor: grabbing; }
+  .hud {
+    position: absolute; top: 10px; left: 10px; right: 10px;
+    display: flex; justify-content: space-between; gap: 8px;
+    pointer-events: none;
+  }
+  .badge {
+    font-size: 12px; padding: 5px 10px; border-radius: 999px;
+    background: rgba(0,0,0,0.55); border: 1px solid var(--line);
+    color: var(--fg); backdrop-filter: blur(6px);
+  }
+  .badge.warn { color: #ffd479; border-color: rgba(255,212,121,.4); }
+  .hint {
+    position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%);
+    font-size: 12px; color: var(--dim); background: rgba(0,0,0,0.5);
+    padding: 6px 12px; border-radius: 999px; pointer-events: none;
+    transition: opacity .5s;
+  }
+  .mask {
+    position: absolute; inset: 0; pointer-events: none;
+    background: radial-gradient(ellipse at center, transparent 55%, rgba(0,0,0,.45) 100%);
+  }
+  .loading {
+    position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+    background: rgba(5,7,10,.72); font-size: 14px; color: var(--dim);
+  }
+  .loading.on { display: flex; }
+
+  /* ---------- 底部 ---------- */
+  .bottom {
+    flex: 0 0 auto; padding: 10px 12px calc(env(safe-area-inset-bottom) + 12px);
+    background: var(--panel); border-top: 1px solid var(--line);
+  }
+  .info {
+    display: flex; justify-content: space-between; gap: 10px;
+    font-size: 13px; color: var(--dim); margin-bottom: 9px; min-height: 18px;
+  }
+  .info b { color: var(--fg); font-weight: 600; }
+  .steps { display: flex; gap: 9px; }
+  .steps button {
+    flex: 1 1 0; height: 46px; font-size: 15px; border-radius: 12px;
+    border: 1px solid var(--line); background: rgba(255,255,255,0.07);
+    color: var(--fg); cursor: pointer;
+  }
+  .steps button:disabled { opacity: .35; }
+  .steps button:active:not(:disabled) { background: rgba(255,255,255,0.14); }
+  .steps button.go { background: var(--accent); color: #06110f; border-color: transparent; font-weight: 600; }
+  .err {
+    margin-top: 9px; font-size: 13px; color: #ff9a8f;
+    background: rgba(255,110,95,.1); border: 1px solid rgba(255,110,95,.3);
+    border-radius: 10px; padding: 8px 10px; display: none; line-height: 1.5;
+  }
+  .err.on { display: block; }
+</style>
+</head>
+<body>
+
+<div class="top">
+  <input id="place" type="text" placeholder="巴黎 埃菲尔铁塔" autocomplete="off" spellcheck="false">
+  <button id="go" type="button">出发</button>
+</div>
+<div class="chips" id="chips"></div>
+
+<div class="stage">
+  <canvas id="pano"></canvas>
+  <div class="mask"></div>
+  <div class="hud">
+    <span class="badge" id="badge-place">还没出发</span>
+    <span class="badge" id="badge-compass">朝向 —</span>
+  </div>
+  <div class="hint" id="hint">拖动画面 = 自由转头</div>
+  <div class="loading" id="loading">正在取全景…</div>
+</div>
+
+<div class="bottom">
+  <div class="info">
+    <span id="info-left">—</span>
+    <span id="info-right">—</span>
+  </div>
+  <div class="steps">
+    <button id="back" type="button" disabled>◀ 后退</button>
+    <button id="walk" class="go" type="button" disabled>按住前进</button>
+  </div>
+  <div class="err" id="err"></div>
+</div>
+
+<script src="../modules/cove-pano.js?v=0.1.0"></script>
+<script>
+(function () {
+  'use strict';
+
+  const NETLIFY_MLY = '/.netlify/functions/mapillary-proxy';
+  const VERCEL_MLY = '/api/mapillary-proxy';
+  const NETLIFY_GEO = '/.netlify/functions/kartaview-proxy';
+  const VERCEL_GEO = '/api/kartaview-proxy';
+
+  function pick(host, netlifyPath, vercelPath) {
+    const h = String(location.hostname || '').toLowerCase();
+    if (h.endsWith('.vercel.app') || h === 'vercel.app') return vercelPath;
+    return netlifyPath;
+  }
+  const mlyEndpoint = () => pick(location.hostname, NETLIFY_MLY, VERCEL_MLY);
+  const geoEndpoint = () => pick(location.hostname, NETLIFY_GEO, VERCEL_GEO);
+
+  const $ = (id) => document.getElementById(id);
+  const canvas = $('pano');
+
+  const S = {
+    run: null,        // 当前这一趟 { stations: [...] }
+    idx: 0,
+    walked: 0,        // 已走距离（米）
+    total: 0,
+    heading: 0,
+    pitch: 0,
+    dragging: false,
+    lastX: 0, lastY: 0,
+    busy: false,
+    pano: null,
+    imageUrl: '',
+    preUrl: ''
+  };
+
+  const pano = window.CovePano.create(canvas, {
+    onError: (msg) => { showErr(msg); }
+  });
+
+  // ---------------- 提示 / 错误 ----------------
+
+  function showErr(msg) {
+    const el = $('err');
+    if (!msg) { el.classList.remove('on'); el.textContent = ''; return; }
+    el.textContent = msg;
+    el.classList.add('on');
+  }
+
+  function setBusy(on) {
+    S.busy = on;
+    $('loading').classList.toggle('on', on);
+  }
+
+  // ---------------- 代理调用 ----------------
+
+  async function callGeo(q) {
+    const url = new URL(geoEndpoint(), location.origin);
+    url.searchParams.set('action', 'geocode');
+    url.searchParams.set('q', q);
+    const resp = await fetch(url.toString());
+    const json = await resp.json();
+    if (!resp.ok || !json.ok) throw new Error((json && json.error) || ('HTTP ' + resp.status));
+    const hit = (json.results || [])[0];
+    if (!hit) throw new Error('找不到这个地方，换个说法试试');
+    return {
+      name: hit.display_name || q,
+      lat: parseFloat(hit.lat),
+      lng: parseFloat(hit.lon)
+    };
+  }
+
+  async function callWalk(lat, lng) {
+    const url = new URL(mlyEndpoint(), location.origin);
+    url.searchParams.set('action', 'walk');
+    url.searchParams.set('lat', String(lat));
+    url.searchParams.set('lng', String(lng));
+    url.searchParams.set('radius', '420');
+    const resp = await fetch(url.toString());
+    const json = await resp.json();
+    if (!resp.ok || !json.ok) throw new Error((json && json.error) || ('HTTP ' + resp.status));
+    return json;
+  }
+
+  /** 图片走同源代理 —— 直接引 CDN 会污染 canvas，toDataURL 会抛 SecurityError */
+  function imageViaProxy(rawUrl) {
+    const url = new URL(mlyEndpoint(), location.origin);
+    url.searchParams.set('action', 'image');
+    url.searchParams.set('u', rawUrl);
+    return url.toString();
+  }
+
+  // ---------------- 方位 ----------------
+
+  function bearingBetween(a, b) {
+    const rad = (d) => d * Math.PI / 180;
+    const dLng = rad(b.lng - a.lng);
+    const y = Math.sin(dLng) * Math.cos(rad(b.lat));
+    const x = Math.cos(rad(a.lat)) * Math.sin(rad(b.lat)) -
+      Math.sin(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.cos(dLng);
+    return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+  }
+
+  function compassText(h) {
+    const dirs = ['北', '东北', '东', '东南', '南', '西南', '西', '西北'];
+    const idx = Math.round(((h % 360) + 360) % 360 / 45) % 8;
+    return dirs[idx] + ' ' + Math.round(((h % 360) + 360) % 360) + '°';
+  }
+
+  // ---------------- 渲染 ----------------
+
+  function updateHud() {
+    $('badge-compass').textContent = compassText(S.heading);
+    if (!S.run) return;
+    const st = S.run.stations[S.idx];
+    $('info-left').innerHTML = '第 <b>' + (S.idx + 1) + '</b> / ' + S.run.stations.length + ' 站';
+    $('info-right').innerHTML = '已走 <b>' + Math.round(S.walked) + '</b> m · 全程 ' + Math.round(S.total) + ' m';
+    // ⚠️ 别在这里用 S.busy 判禁用 —— goto() 是在 busy=true 的状态下调 updateHud 的,
+    //    那样按钮一加载完就永远是灰的, 用户按不动。
+    $('back').disabled = S.idx <= 0;
+    $('walk').disabled = S.idx >= S.run.stations.length - 1;
+    $('walk').textContent = S.idx >= S.run.stations.length - 1 ? '到头了' : '按住前进';
+  }
+
+  async function goto(idx, faceForward) {
+    if (!S.run) return;
+    const i = Math.max(0, Math.min(S.run.stations.length - 1, idx));
+    const st = S.run.stations[i];
+    setBusy(true);
+    showErr('');
+    try {
+      const proxyUrl = imageViaProxy(st.thumb2048 || st.thumb1024);
+      await pano.setSource(proxyUrl);
+      S.imageUrl = proxyUrl;
+
+      pano.setCenterHeading(st.heading || 0);
+      if (faceForward) {
+        const prev = S.run.stations[i - 1] || S.run.stations[i + 1];
+        if (prev && prev !== st) {
+          const b = bearingBetween(prev, st);
+          pano.setHeading(b);
+        }
+      }
+      S.heading = pano.getView().heading;
+      S.idx = i;
+      updateHud();
+      prefetch(i + 1);
+    } catch (e) {
+      showErr('这一站没取到：' + (e && e.message ? e.message : e));
+    } finally {
+      setBusy(false);
+      updateHud();
+    }
+  }
+
+  function prefetch(idx) {
+    if (!S.run) return;
+    const st = S.run.stations[idx];
+    if (!st) { S.preUrl = ''; return; }
+    const u = imageViaProxy(st.thumb2048 || st.thumb1024);
+    S.preUrl = u;
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.src = u;
+  }
+
+  // ---------------- 交互：拖动转头 ----------------
+
+  canvas.addEventListener('pointerdown', (e) => {
+    S.dragging = true;
+    S.lastX = e.clientX;
+    S.lastY = e.clientY;
+    canvas.setPointerCapture && canvas.setPointerCapture(e.pointerId);
+  });
+
+  canvas.addEventListener('pointermove', (e) => {
+    if (!S.dragging) return;
+    const dx = e.clientX - S.lastX;
+    const dy = e.clientY - S.lastY;
+    S.lastX = e.clientX;
+    S.lastY = e.clientY;
+    // 横向拖 → 转罗盘角；纵向拖 → 抬头低头
+    const v = pano.getView();
+    pano.setHeading(v.heading - dx * 0.22);
+    pano.setPitch(v.pitch + dy * 0.22);
+    S.heading = pano.getView().heading;
+    updateHud();
+    hideHint();
+  });
+
+  function endDrag(e) {
+    if (!S.dragging) return;
+    S.dragging = false;
+    try { canvas.releasePointerCapture && canvas.releasePointerCapture(e.pointerId); } catch (err) {}
+  }
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', endDrag);
+
+  let hintTimer = null;
+  function hideHint() {
+    const h = $('hint');
+    if (h.style.opacity === '0') return;
+    h.style.opacity = '0';
+    clearTimeout(hintTimer);
+  }
+
+  // ---------------- 交互：前进 / 后退 ----------------
+
+  $('back').addEventListener('click', () => {
+    if (S.busy || !S.run || S.idx <= 0) return;
+    const prev = S.run.stations[S.idx - 1];
+    const cur = S.run.stations[S.idx];
+    S.walked = Math.max(0, S.walked - dist(prev, cur));
+    goto(S.idx - 1, true);
+  });
+
+  let walkTimer = null;
+  function startWalk() {
+    if (S.busy || !S.run || S.idx >= S.run.stations.length - 1) return;
+    walkTimer = setInterval(() => {
+      if (S.busy || !S.run || S.idx >= S.run.stations.length - 1) { stopWalk(); return; }
+      const cur = S.run.stations[S.idx];
+      const nxt = S.run.stations[S.idx + 1];
+      S.walked += dist(cur, nxt);
+      goto(S.idx + 1, true);
+    }, 900);
+  }
+  function stopWalk() {
+    if (walkTimer) { clearInterval(walkTimer); walkTimer = null; }
+  }
+  $('walk').addEventListener('pointerdown', () => { startWalk(); });
+  $('walk').addEventListener('pointerup', stopWalk);
+  $('walk').addEventListener('pointercancel', stopWalk);
+  $('walk').addEventListener('pointerleave', stopWalk);
+
+  function dist(a, b) {
+    const R = 6371000, rad = (d) => d * Math.PI / 180;
+    const dLat = rad(b.lat - a.lat), dLng = rad(b.lng - a.lng);
+    const s = Math.sin(dLat / 2) ** 2 +
+      Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(s)));
+  }
+
+  // ---------------- 出发 ----------------
+
+  async function start() {
+    const q = ($('place').value || '').trim();
+    if (!q) return;
+    stopWalk();
+    setBusy(true);
+    showErr('');
+    $('badge-place').textContent = '找「' + q + '」…';
+    try {
+      const geo = await callGeo(q);
+      $('badge-place').textContent = geo.name.slice(0, 22);
+      const walk = await callWalk(geo.lat, geo.lng);
+      if (!walk.runs || !walk.runs.length) {
+        throw new Error('这一带没有 360 全景（' + walk.panoCount + ' 张全景图，但连不成一条能走的路）');
+      }
+      S.run = walk.runs[0];
+      S.total = S.run.distanceM;
+      S.walked = 0;
+      S.idx = 0;
+      await goto(0, false);
+    } catch (e) {
+      $('badge-place').textContent = '没找到';
+      showErr((e && e.message ? e.message : String(e)));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  $('go').addEventListener('click', start);
+  $('place').addEventListener('keydown', (e) => { if (e.key === 'Enter') start(); });
+
+  // ---------------- 快捷地点 ----------------
+
+  const SPOTS = [
+    { q: '巴黎 埃菲尔铁塔', label: '埃菲尔铁塔' },
+    { q: '罗马 斗兽场', label: '罗马斗兽场' },
+    { q: '京都 清水寺', label: '清水寺' },
+    { q: '巴塞罗那 圣家堂', label: '圣家堂' },
+    { q: '威尼斯 圣马可广场', label: '圣马可' },
+    { q: '曼谷 大皇宫', label: '大皇宫' }
+  ];
+  const chipBox = $('chips');
+  SPOTS.forEach((s) => {
+    const b = document.createElement('span');
+    b.className = 'chip';
+    b.textContent = s.label;
+    b.addEventListener('click', () => {
+      $('place').value = s.q;
+      start();
+    });
+    chipBox.appendChild(b);
+  });
+
+  // 初始画面
+  window.addEventListener('resize', () => pano.render());
+  $('place').value = SPOTS[0].q;
+})();
+</script>
+</body>
+</html>
