@@ -4,7 +4,9 @@
  * 云中漫步本体在 iframe 沙盒 (cove-sandbox/index.html) 里, 宿主这一侧只干三件事:
  *   1. 开 / 关沙盒 (桌面「旅行社」图标)
  *   2. 开的时候让宿主彻底静默 (pauseHostTimers + body.cove-walk-active), 别烧电
- *   3. 代打识图 —— 沙盒里没有主 API 配置, 也没有识图模块, 这一步只能宿主做
+ *   3. 代打主 API —— 沙盒里没有主 API 配置, 这一步只能宿主做
+ *      (2026-12-02: 走【主 API】, 不再走「识图 API 设置」那一栏 —— 用户原话:
+ *       "应该用主API, 并不是只有识图API才能识图, 现在大部分模型都是多模态")
  *
  * 通信协议 (照 modules/cinema-chat.js 那套):
  *   宿主 → 沙盒  { type:'cove:init', chat:{ id, name, settings:{aiPersona,myNickname} } }
@@ -256,7 +258,141 @@
     } catch (e) { /* noop */ }
   }
 
-  // ---------------------------------------------------------------- 代打识图
+  // ---------------------------------------------------------------- 主 API
+
+  /**
+   * 【2026-12-02】街景对话走【主 API】, 不再走「识图 API 设置」那一栏。
+   *
+   * 用户原话:「你API写错了, 应该用主API, 并不是只有识图API才能识图,
+   *   现在大部分模型都是多模态, 都能识图, 只是识图API专门安排一个小模型专门看图而已,
+   *   难怪聊天那么蠢」
+   *
+   * 口径跟主聊天 (ai-response.js) 一模一样:
+   *   ① resolveApiSlotConfig('main') —— 【谷歌 Key 池轮询】在这一步就生效了:
+   *      轮询开关开着 → 地址/密钥/模型被池接管 (谷歌直连 + 池里的 Key);
+   *      之后真正发出去的请求走 window.fetch, 被 gemini-key-pool.js 的拦截器接管,
+   *      某个 Key 挂了就自动换下一把重试 —— 街景也就跟着走轮询了。
+   *   ② 角色独立 API (chat.apiOverride) 优先 —— 跟主聊天一样。
+   */
+  async function coveApiConfig() {
+    var main = null;
+    try {
+      if (typeof global.resolveApiSlotConfig === 'function') {
+        main = await global.resolveApiSlotConfig('main');
+      }
+    } catch (e) {
+      console.warn('[云中漫步] 解析主 API 失败, 回落快照:', (e && e.message) || e);
+    }
+    if (!main) main = (typeof state !== 'undefined' && state && state.apiConfig) || {};
+
+    var out = {
+      proxyUrl: String(main.proxyUrl || '').trim(),
+      apiKey: String(main.apiKey || '').trim(),
+      model: String(main.model || '').trim(),
+      poolForced: !!main.poolForced
+    };
+
+    // 角色独立 API —— 开了就整份盖住主 API (跟 ai-response.js 同款)
+    var c = coveAiChat();
+    var ov = (c && c.apiOverride) || null;
+    if (ov && ov.enabled) {
+      out.proxyUrl = String(ov.proxyUrl || out.proxyUrl || '').trim();
+      out.apiKey = String(ov.apiKey || out.apiKey || '').trim();
+      out.model = String(ov.model || out.model || '').trim();
+    }
+
+    // 是不是谷歌原生地址 —— 决定走 generateContent 还是 chat/completions
+    out.isGeminiNative = !!(main && main.isGeminiNative) ||
+      (typeof global.isGeminiNativeUrl === 'function'
+        ? !!global.isGeminiNativeUrl(out.proxyUrl)
+        : false);
+    return out;
+  }
+
+  /**
+   * 用主 API 发一次【带图】的多模态对话。
+   *
+   * 两条分支, 跟影院 (cinema-chat.js callMainApi) 一个做法:
+   *   · 谷歌原生地址 → window.toGeminiRequestData 转成 contents / inline_data,
+   *     请求头带 x-goog-api-key —— Key 池的 fetch 拦截器才接得上 (这才叫走轮询)。
+   *   · 其它地址 → OpenAI 兼容那套 /chat/completions, content 数组里带 image_url。
+   */
+  async function callCoveMainApi(cfg, systemPrompt, messages, imageDataUrl, questionText) {
+    if (!cfg.proxyUrl || !cfg.apiKey || !cfg.model) {
+      throw new Error('主 API 没配好（地址 / API Key / 模型缺一个）');
+    }
+    var gs = (typeof state !== 'undefined' && state && state.globalSettings) || {};
+
+    // 历史 → 干净的轮次 (content 只留字符串, 别把主聊天里那些结构塞进去)
+    var history = (messages || []).map(function (m) {
+      return {
+        role: (m && m.role === 'assistant') ? 'assistant' : 'user',
+        content: typeof (m && m.content) === 'string' ? m.content : String((m && m.content) || '')
+      };
+    });
+    // 最后一条 user = 眼前这句话 + 此刻的画面
+    history.push({
+      role: 'user',
+      content: [
+        { type: 'text', text: String(questionText || '') },
+        { type: 'image_url', image_url: { url: String(imageDataUrl || '') } }
+      ]
+    });
+
+    if (cfg.isGeminiNative) {
+      if (typeof global.toGeminiRequestData !== 'function') {
+        throw new Error('宿主的主聊天模块没加载（toGeminiRequestData 缺失）');
+      }
+      var g = global.toGeminiRequestData(cfg.model, cfg.apiKey, systemPrompt, history);
+      var gres = await fetch(g.url, g.data);
+      if (!gres.ok) {
+        var gerr = await gres.text().catch(function () { return ''; });
+        throw new Error('主 API ' + gres.status + ' ' + String(gerr).slice(0, 200));
+      }
+      var gdata = await gres.json();
+      var gtxt = (typeof global.getGeminiResponseText === 'function')
+        ? global.getGeminiResponseText(gdata)
+        : '';
+      return String(gtxt || '');
+    }
+
+    // OpenAI 兼容 (含开了「主 API 代理」的情况)
+    var payload = {
+      model: cfg.model,
+      messages: [{ role: 'system', content: systemPrompt }].concat(history),
+      temperature: gs.apiTemperature || 0.8,
+      top_p: gs.apiTopP !== undefined ? gs.apiTopP : 1.0,
+      presence_penalty: gs.apiPresencePenalty !== undefined ? gs.apiPresencePenalty : 0.0,
+      frequency_penalty: gs.apiFrequencyPenalty !== undefined ? gs.apiFrequencyPenalty : 0.0
+    };
+    var useProxy = typeof global.fetchViaOpenAICompatibleProxy === 'function'
+      && typeof global.isMainApiProxyEnabled === 'function'
+      && global.isMainApiProxyEnabled();
+    var res;
+    if (useProxy) {
+      res = await global.fetchViaOpenAICompatibleProxy({
+        baseUrl: cfg.proxyUrl,
+        targetPath: '/chat/completions',
+        apiKey: cfg.apiKey,
+        payload: payload,
+        method: 'POST'
+      });
+    } else {
+      res = await fetch(String(cfg.proxyUrl).replace(/\/+$/, '') + '/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg.apiKey },
+        body: JSON.stringify(payload)
+      });
+    }
+    if (!res.ok) {
+      var errText = await res.text().catch(function () { return ''; });
+      throw new Error('主 API ' + res.status + ' ' + String(errText).slice(0, 200));
+    }
+    var json = await res.json();
+    return String((json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content) || '');
+  }
+
+  // ---------------------------------------------------------------- 代打主 API
 
   async function handleCoveAsk(d) {
     var requestId = d && d.requestId;
@@ -271,25 +407,25 @@
     }
 
     try {
-      if (typeof global.describeImageWithVisionApi !== 'function') {
-        reply({ ok: false, error: '宿主的识图模块没加载' });
-        return;
-      }
       var aiChat = coveAiChat();
       var who = aiChat && aiChat.name ? String(aiChat.name) : 'AI';
       // 人设进 system、历史进真实轮次 —— 跟主聊天/影院一个口径 (见 buildCoveMessages)
       var built = await buildCoveMessages(d);
-      var gs = (typeof state !== 'undefined' && state && state.globalSettings) || {};
-      var res = await global.describeImageWithVisionApi(d.dataUrl, String((d && d.prompt) || ''), {
-        systemPrompt: built.system,
-        messages: built.messages,
-        temperature: gs.apiTemperature || 0.8
-      });
-      if (res && res.ok) {
-        reply({ ok: true, text: res.description || '（AI 没说话）', who: who });
-      } else {
-        reply({ ok: false, error: (res && res.error) || 'AI 没回。', who: who });
+      // 主 API (含谷歌 Key 池轮询 + 角色独立 API) —— 见 coveApiConfig
+      var cfg = await coveApiConfig();
+      var text = await callCoveMainApi(
+        cfg,
+        built.system,
+        built.messages,
+        d && d.dataUrl,
+        String((d && d.prompt) || '')
+      );
+      text = String(text || '').trim();
+      if (!text) {
+        reply({ ok: false, error: '模型没回话。', who: who });
+        return;
       }
+      reply({ ok: true, text: text, who: who });
     } catch (e) {
       reply({ ok: false, error: String((e && e.message) || e) });
     }

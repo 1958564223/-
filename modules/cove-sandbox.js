@@ -1344,7 +1344,7 @@
     }
   }
 
-  /** 请宿主代打识图（沙盒里没有主 API 的配置, 也没有识图模块） */
+  /** 请宿主代打主 API（沙盒里没有主 API 的配置） */
   function askHost(dataUrl, prompt, question, placeName) {
     return new Promise((resolve, reject) => {
       const requestId = 'ask-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);

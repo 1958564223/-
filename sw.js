@@ -2012,6 +2012,15 @@
 //   · api/kartaview-proxy-core.js   —— 服务端: 序列分页透传 + 图片缓存
 //   · cove-sandbox/index.html 的 ?v= 0.1.0 → 0.1.1 (换掉 JS/CSS/小人包的 URL)
 //   · modules/cove-walk-host.js 的 iframe src ?v= 0.1.0 → 0.1.1
+//
+// v0.2.145.0 之后 (2026-12-02): 云中漫步的街景对话改走【主 API】—— 不 bump CACHE_VERSION。
+//   用户原话:「应该用主API, 并不是只有识图API才能识图, 现在大部分模型都是多模态」
+//             「主API有时候在用谷歌轮询, 如果开了轮询开关, 也得走轮询哦」
+//   改动的文件全是 network-first (带 ?v=), 升版本会让手机端重下 ~5MB 素材, 不划算:
+//   · modules/cove-walk-host.js —— 新增 coveApiConfig()/callCoveMainApi():
+//     主 API (含谷歌 Key 池轮询 + 角色独立 API), 不再走「识图 API 设置」那一栏
+//   · index.html 的 cove-walk-host.js ?v= 0.1.2 → 0.1.3
+//   · modules/cove-sandbox.js   —— 只改了一句注释 (宿主代打的是主 API, 不是识图)
 const CACHE_VERSION = 'v0.2.145.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
