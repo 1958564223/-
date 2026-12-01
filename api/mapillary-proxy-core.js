@@ -31,12 +31,12 @@ const ALLOWED_IMAGE_HOSTS = [
 ];
 
 const UPSTREAM_TIMEOUT_MS = 25000;
-const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
 
 // 同一张全景会被反复取（转头、回退、预加载），抓到一次就留在内存里。
-// serverless 冷启动后没有，但本地联调和热实例都吃得到。
+// 2048 档一张 ~230KB, 缓存可以多留几张。
 const imageCache = new Map();
-const IMAGE_CACHE_MAX = 36;
+const IMAGE_CACHE_MAX = 24;
 const IMAGE_CACHE_MAX_BYTES = 3 * 1024 * 1024;
 
 const walkCache = new Map();
@@ -209,6 +209,10 @@ async function handleWalk(query) {
   }
 
   const { token, source } = getToken();
+  // 只取 2048 档 (2048x1024, ~230KB)。
+  // ⚠️ 别加 thumb_original_url —— 实测那张是 13000x6500 / 6.5MB,
+  //   手机上贴不进纹理 (MAX_TEXTURE_SIZE 边缘) 直接黑屏, 下载也慢。
+  //   也不要改动 stp 参数往大改 —— CDN 会 403 (签名锁死了原档位)。
   const fields = 'id,computed_geometry,compass_angle,captured_at,is_pano,thumb_1024_url,thumb_2048_url';
   const url =
     `${GRAPH_BASE}/images?access_token=${encodeURIComponent(token)}` +

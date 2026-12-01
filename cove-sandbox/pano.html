@@ -274,9 +274,23 @@
     setBusy(true);
     showErr('');
     try {
-      const proxyUrl = imageViaProxy(st.thumb2048 || st.thumb1024);
-      await pano.setSource(proxyUrl);
-      S.imageUrl = proxyUrl;
+      // 画质: 2048 档 (2048x1024, ~230KB)。
+      // ⚠️ 别去拿 thumb_original_url —— 实测那张是 13000x6500 / 6.5MB,
+      //   手机上贴不进纹理, 直接黑屏; 改 stp 参数往大要也会被 CDN 403。
+      const chain = [st.thumb2048, st.thumb1024].filter(Boolean);
+      if (!chain.length) throw new Error('这一站没有图');
+
+      let loaded = null;
+      let lastErr = null;
+      for (const raw of chain) {
+        try {
+          loaded = await pano.setSource(imageViaProxy(raw));
+          break;
+        } catch (e) {
+          lastErr = e;
+        }
+      }
+      if (!loaded) throw lastErr || new Error('这一站没取到');
 
       pano.setCenterHeading(st.heading || 0);
       if (faceForward) {
@@ -302,7 +316,9 @@
     if (!S.run) return;
     const st = S.run.stations[idx];
     if (!st) { S.preUrl = ''; return; }
-    const u = imageViaProxy(st.thumb2048 || st.thumb1024);
+    const raw = st.thumb2048 || st.thumb1024;
+    if (!raw) { S.preUrl = ''; return; }
+    const u = imageViaProxy(raw);
     S.preUrl = u;
     const img = new Image();
     img.crossOrigin = 'anonymous';
