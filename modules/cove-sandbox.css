@@ -228,7 +228,8 @@ button { font-family: inherit; }
   border: 1px solid rgba(255, 232, 190, .5);
   background: rgba(12, 9, 24, .5);
   color: var(--cove-text);
-  font-size: clamp(13px, 3.8vw, 16px);
+  /* ⚠️ 下限抬到 16px —— 同样是 iOS 聚焦自动放大 (见下面 .cove-ask-box input 的说明) */
+  font-size: clamp(16px, 3.8vw, 18px);
   text-align: center;
   outline: none;
   transition: border-color .2s, box-shadow .2s;
@@ -499,10 +500,69 @@ button { font-family: inherit; }
   z-index: 5;
 }
 
-.cove-ask-log {
-  max-height: 30vh;
-  overflow-y: auto;
+/* ---------- 聊天记录 (可折叠) ----------
+   2026-12-02 用户实测: "聊天记录直接覆盖在画面上越来越多, 无法收缩折叠, 就会遮挡主屏幕"
+   → 加一条可点的窄条。收起时整条记录藏起来, 只剩这一条 (画面全露出来)。 */
+
+.cove-ask-log-wrap {
   margin-bottom: 8px;
+}
+.cove-ask-log-wrap.is-empty { display: none; }
+
+.cove-ask-log-bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 5px 12px;
+  border: 1px solid rgba(255, 232, 190, .22);
+  border-radius: 999px;
+  background: rgba(14, 10, 26, .55);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: rgba(255, 240, 214, .74);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: left;
+  outline: none;
+}
+.cove-ask-log-bar:active { background: rgba(14, 10, 26, .72); }
+.cove-ask-log-title { flex: 0 0 auto; }
+.cove-ask-log-count {
+  flex: 0 0 auto;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(255, 212, 138, .2);
+  color: var(--cove-gold);
+  font-size: 11px;
+  text-align: center;
+}
+.cove-ask-log-count:empty { display: none; }
+/* 收起时来了新消息 → 条数闪一下, 提示"有新的, 点开看" */
+.cove-ask-log-wrap.has-new .cove-ask-log-count {
+  background: rgba(255, 212, 138, .34);
+  color: #fff3d6;
+  animation: coveLogNew 1.4s ease-in-out infinite;
+}
+@keyframes coveLogNew {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 212, 138, .45); }
+  50% { box-shadow: 0 0 0 4px rgba(255, 212, 138, 0); }
+}
+.cove-ask-log-arrow {
+  flex: 0 0 auto;
+  margin-left: auto;
+  font-size: 11px;
+  transition: transform .18s ease;
+}
+/* 收起: 记录藏起来, 箭头转成朝右 */
+.cove-ask-log-wrap.is-collapsed .cove-ask-log { display: none; }
+.cove-ask-log-wrap.is-collapsed .cove-ask-log-arrow { transform: rotate(-90deg); }
+
+.cove-ask-log {
+  max-height: 24vh;
+  overflow-y: auto;
+  margin-top: 6px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -557,7 +617,10 @@ button { font-family: inherit; }
   outline: none;
   background: transparent;
   color: var(--cove-text);
-  font-size: 14px;
+  /* ⚠️ 必须 ≥16px —— iOS Safari 聚焦输入框时, 字号小于 16px 会【自动放大整页】,
+     而且用户双击也复原不了 (user-scalable=no 拦不住这个"聚焦缩放")。
+     2026-12-02 用户实测: "点聊天输入框输入字以后, 整个视图就放大了无法复原"。 */
+  font-size: 16px;
   padding: 7px 0;
 }
 .cove-ask-box input::placeholder { color: rgba(255, 235, 205, .48); }
@@ -898,6 +961,6 @@ button { font-family: inherit; }
 
 @media (max-height: 560px) {
   .cove-card { width: 78%; top: 42%; }
-  .cove-ask-log { max-height: 22vh; }
+  .cove-ask-log { max-height: 18vh; }
   .cove-forward { width: 56px; height: 56px; }
 }

@@ -473,7 +473,7 @@
 
     frame = document.createElement('iframe');
     frame.id = 'cove-sandbox-frame';
-    frame.src = 'cove-sandbox/index.html?v=0.1.2';
+    frame.src = 'cove-sandbox/index.html?v=0.1.3';
     frame.setAttribute('allow', 'autoplay; encrypted-media; fullscreen; microphone');
     frame.style.cssText =
       'position:fixed;inset:0;width:100%;height:100%;border:0;z-index:2147483647;' +

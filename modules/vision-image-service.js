@@ -44,14 +44,9 @@
   /**
    * @param {string} imageUrl — data URL 或 http(s) URL
    * @param {string} [customPrompt] — 可选自定义提问（不传则沿用配置里的识图提示词）
-   * @param {object} [opts] — 可选（不传 = 以前的纯图片描述行为，一字不变）:
-   *   systemPrompt: 人设/规矩 → 放 system 角色（OpenAI）/ 首轮 user（Gemini）
-   *   messages:     历史轮次 [{role:'user'|'assistant', content}] → 摆成真实对话轮次
-   *   temperature:  采样温度（不传就不带这个字段，用服务端默认）
    * @returns {{ ok: boolean, description?: string, error?: string }}
    */
-  async function describeImageWithVisionApi(imageUrl, customPrompt, opts) {
-    const o = opts || {};
+  async function describeImageWithVisionApi(imageUrl, customPrompt) {
     const { proxyUrl, apiKey, model } = await resolveVisionEndpoints();
     if (!proxyUrl || !apiKey || !model) {
       return {
@@ -66,15 +61,6 @@
     const visionPrompt = (typeof customPrompt === 'string' && customPrompt.trim())
       ? customPrompt
       : getVisionPromptFromConfig();
-    // 【2026-12-01 云中漫步】以前这条链路只有"一段提示词 + 一张图",
-    //   人设、历史全压在一段文字里, 而且没有 system 角色 →
-    //   模型把它当成"用户让我描述这张图", 回出来全是图片解说 (用户实测: 完全没人味)。
-    //   现在跟主聊天/影院一个口径: system 放人设, 历史摆成真实轮次。
-    const systemPrompt = typeof o.systemPrompt === 'string' ? o.systemPrompt : '';
-    const history = Array.isArray(o.messages) ? o.messages : [];
-    const temperature = (typeof o.temperature === 'number' && isFinite(o.temperature))
-      ? o.temperature
-      : null;
     const baseGemini =
       proxyUrl.includes('generativelanguage') || proxyUrl === GEMINI_API_URL;
 
@@ -89,32 +75,16 @@
             error: 'Gemini 识图需要 data:image/*;base64 格式的图片。'
           };
         }
-        // ⚠️ Gemini 原生没有 system 角色 —— 主聊天那套转法: system 内容塞成首轮 user,
-        //    再让模型应一声, 后面的历史/提问才是真正的轮次。照抄 ai-response.js 的做法。
-        const contents = [];
-        if (systemPrompt) {
-          contents.push({ role: 'user', parts: [{ text: systemPrompt }] });
-          contents.push({
-            role: 'model',
-            parts: [{ text: '好的，我明白了。我会严格遵守以上所有规则和设定。' }]
-          });
-        }
-        history.forEach((m) => {
-          if (!m || m.content === undefined || m.content === null) return;
-          contents.push({
-            role: m.role === 'assistant' ? 'model' : 'user',
-            parts: [{ text: String(m.content) }]
-          });
-        });
-        contents.push({
-          role: 'user',
-          parts: [
-            { text: visionPrompt },
-            { inline_data: { mime_type: mimeTypeMatch[1], data: base64Data } }
+        const vPayload = {
+          contents: [
+            {
+              parts: [
+                { text: visionPrompt },
+                { inline_data: { mime_type: mimeTypeMatch[1], data: base64Data } }
+              ]
+            }
           ]
-        });
-        const vPayload = { contents };
-        if (temperature !== null) vPayload.generationConfig = { temperature };
+        };
         // [2026-09-14 AQ. 凭证兼容] 删除 ?key= URL 参数; 改用 x-goog-api-key header
         const vResp = await fetch(
           `${proxyUrl}/${model}:generateContent`,
@@ -140,28 +110,19 @@
         const vData = await vResp.json();
         description = getGeminiResponseText(vData) || '';
       } else {
-        const messages = [];
-        if (systemPrompt) messages.push({ role: 'system', content: systemPrompt });
-        history.forEach((m) => {
-          if (!m || m.content === undefined || m.content === null) return;
-          messages.push({
-            role: m.role === 'assistant' ? 'assistant' : 'user',
-            content: String(m.content)
-          });
-        });
-        messages.push({
-          role: 'user',
-          content: [
-            { type: 'text', text: visionPrompt },
-            { type: 'image_url', image_url: { url: imageUrl } }
-          ]
-        });
         const vPayload = {
           model,
-          messages,
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: visionPrompt },
+                { type: 'image_url', image_url: { url: imageUrl } }
+              ]
+            }
+          ],
           max_tokens: 1024
         };
-        if (temperature !== null) vPayload.temperature = temperature;
         const normalizedProxyUrl = proxyUrl.replace(/\/+$/, '');
         const vResp = await fetch(`${normalizedProxyUrl}/chat/completions`, {
           method: 'POST',

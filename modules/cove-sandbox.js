@@ -80,6 +80,7 @@
     spriteFrame: 0,
     favorites: [],
     log: [],                 // { role: 'user'|'ai'|'error', text }
+    logCollapsed: false,     // 聊天记录是不是收起来了 (用户要求能折叠, 别一直挡着画面)
     hostChat: null,          // 宿主下发的角色上下文 (当前选中的那个)
     chatOptions: [],         // 宿主下发的所有可选角色 [{id, name}]
     aiName: '',              // 当前陪你出门的角色名字 (显示用)
@@ -1266,6 +1267,8 @@
     if (S.busy) return;
     S.busy = true;
 
+    // 提问 = 想看回答 → 记录自动展开一下 (收着的时候也得看得见)
+    setLogCollapsed(false);
     pushLog('user', q);
 
     const frozen = {
@@ -1372,14 +1375,33 @@
 
   function pushLog(role, text, who) {
     S.log.push({ role: role, text: String(text || ''), who: who || '' });
+    // 收着的时候来了新消息 → 窄条上的条数闪一下, 提示"有新的, 点开看"
+    if (S.logCollapsed && D.askLogWrap) D.askLogWrap.classList.add('has-new');
     renderLog();
+  }
+
+  /**
+   * 聊天记录收起来 / 展开。
+   *
+   * 2026-12-02 用户实测: "聊天记录直接覆盖在画面上越来越多, 无法收缩折叠, 就会遮挡主屏幕"
+   * → 收起时整条记录藏起来, 只留上面那条窄条 (画面全露出来)。
+   */
+  function setLogCollapsed(collapsed) {
+    const wrap = D.askLogWrap;
+    if (!wrap) return;
+    S.logCollapsed = !!collapsed;
+    wrap.classList.toggle('is-collapsed', S.logCollapsed);
+    if (!S.logCollapsed) wrap.classList.remove('has-new');
+    const btn = D.askLogToggle;
+    if (btn) btn.setAttribute('aria-expanded', S.logCollapsed ? 'false' : 'true');
   }
 
   function renderLog() {
     const box = D.askLog;
     if (!box) return;
+    const list = S.log.slice(-30);
     box.innerHTML = '';
-    S.log.slice(-30).forEach((m) => {
+    list.forEach((m) => {
       const el = document.createElement('div');
       el.className = 'cove-ask-msg' + (m.role === 'user' ? ' is-user' : m.role === 'error' ? ' is-error' : '');
       // 回答是谁说的 —— 换了角色陪出门, 得让人知道这句是他说的
@@ -1388,6 +1410,11 @@
       box.appendChild(el);
     });
     box.scrollTop = box.scrollHeight;
+
+    // 窄条上的条数 + 空态 (一条消息都没有时整条窄条也不占地方)
+    const wrap = D.askLogWrap;
+    if (wrap) wrap.classList.toggle('is-empty', list.length === 0);
+    if (D.askLogCount) D.askLogCount.textContent = list.length ? String(list.length) : '';
   }
 
   // ================================================================ 收藏
@@ -1971,6 +1998,9 @@
     D.placeLabel = $('cove-place-label');
     D.compass = $('cove-compass');
     D.askLog = $('cove-ask-log');
+    D.askLogWrap = $('cove-ask-log-wrap');
+    D.askLogToggle = $('cove-ask-log-toggle');
+    D.askLogCount = $('cove-ask-log-count');
     D.askInput = $('cove-ask-input');
     D.askSend = $('cove-ask-send');
     D.forward = $('cove-forward');
@@ -2088,6 +2118,11 @@
       if (e.key === 'Enter') { e.preventDefault(); const v = D.askInput.value; D.askInput.value = ''; ask(v); }
     });
     D.askInput.addEventListener('focus', () => startRecognition(D.askInput));
+
+    // 聊天记录: 点窄条收起 / 展开 (别一直铺在画面上挡着)
+    if (D.askLogToggle) {
+      D.askLogToggle.addEventListener('click', () => setLogCollapsed(!S.logCollapsed));
+    }
 
     // 按住前进
     const fwd = D.forward;
