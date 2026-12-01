@@ -35,6 +35,13 @@ const UPSTREAM_TIMEOUT_MS = 20000;
 const geocodeCache = new Map();
 const GEOCODE_TTL_MS = 10 * 60 * 1000;
 
+// 图片缓存: 同一帧被反复问是常事 (转头看一眼再问, 收藏后再问),
+// 而 KartaView 的图 CDN 又慢又时不时 500 —— 抓到过一次就存下来。
+const imageCache = new Map();
+const IMAGE_CACHE_MAX = 8;
+const IMAGE_CACHE_TTL_MS = 10 * 60 * 1000;
+const IMAGE_CACHE_MAX_BYTES = 2 * 1024 * 1024;
+
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, OPTIONS',
@@ -93,6 +100,14 @@ async function fetchFirstImage(candidates) {
       attempts.push({ url: String(raw).slice(0, 120), error: 'host-not-allowed' });
       continue;
     }
+    // 命中缓存就不用再回源
+    const hit = imageCache.get(raw);
+    if (hit && Date.now() - hit.at < IMAGE_CACHE_TTL_MS) {
+      attempts.push({ url: String(raw).slice(0, 120), error: 'cached' });
+      return {
+        ok: true, mime: hit.mime, bytes: hit.bytes, dataUrl: hit.dataUrl, attempts, cached: true
+      };
+    }
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), IMAGE_TIMEOUT_MS);
     try {
@@ -115,11 +130,20 @@ async function fetchFirstImage(candidates) {
         continue;
       }
       const mime = type.split(';')[0] || 'image/jpeg';
+      const dataUrl = `data:${mime};base64,${buf.toString('base64')}`;
+      // 存进缓存 (太大的不存, 免得把函数实例的内存吃满)
+      if (buf.length <= IMAGE_CACHE_MAX_BYTES) {
+        imageCache.set(raw, { at: Date.now(), mime, bytes: buf.length, dataUrl });
+        while (imageCache.size > IMAGE_CACHE_MAX) {
+          const oldest = imageCache.keys().next().value;
+          imageCache.delete(oldest);
+        }
+      }
       return {
         ok: true,
         mime,
         bytes: buf.length,
-        dataUrl: `data:${mime};base64,${buf.toString('base64')}`,
+        dataUrl,
         attempts
       };
     } catch (e) {
@@ -178,16 +202,40 @@ async function handleKartaviewProxy(input) {
         return jsonResult(200, { ok: true, cached: true, results: cached.results });
       }
 
+      // ⚠️ limit 必须给多个: 只回第一条的话, 地理编码落点稍微偏一点就变成
+      //    「这个地址没有图」—— 实测「京都」第一个候选落在没有数据的地方,
+      //    后面几个候选反而有。多给几条, 前端挨个试。
       const url =
-        `${NOMINATIM_BASE}?format=json&limit=1&addressdetails=1&accept-language=zh,en&q=` +
+        `${NOMINATIM_BASE}?format=json&limit=6&addressdetails=1&accept-language=zh,en&q=` +
         encodeURIComponent(text);
       const r = await fetchUpstreamJson(url);
-      if (!r.ok) {
-        return jsonResult(502, { ok: false, error: 'geocode-upstream-failed', status: r.status });
+      let results = r.ok ? (r.parsed || []) : [];
+      let source = 'nominatim';
+
+      // Nominatim 挂了就退到 Photon (komoot, 免 key)。
+      // ⚠️ Photon 对欧美地名经常查不到 (「巴黎 凯旋门」直接空), 只当兜底。
+      if (!results.length) {
+        const p = await fetchUpstreamJson(
+          'https://photon.komoot.io/api/?limit=6&lang=default&q=' + encodeURIComponent(text)
+        );
+        if (p.ok && Array.isArray(p.parsed && p.parsed.features)) {
+          results = p.parsed.features.map((f) => {
+            const c = (f.geometry && f.geometry.coordinates) || [];
+            const pr = f.properties || {};
+            return {
+              lat: c[1], lon: c[0],
+              display_name: [pr.name, pr.city, pr.country].filter(Boolean).join(' · '),
+              address: { country: pr.country || '' }
+            };
+          }).filter((x) => x.lat && x.lon);
+          source = 'photon';
+        }
       }
-      const results = Array.isArray(r.parsed) ? r.parsed : [];
+      if (!results.length) {
+        return jsonResult(502, { ok: false, error: 'geocode-failed', status: r.status });
+      }
       geocodeCache.set(text, { at: Date.now(), results });
-      return jsonResult(200, { ok: true, results });
+      return jsonResult(200, { ok: true, source, results });
     }
 
     // ---------- 附近照片 ----------
@@ -209,16 +257,20 @@ async function handleKartaviewProxy(input) {
     }
 
     // ---------- 拍摄序列 ----------
+    // ⚠️ page 必须透传: 不带 page 时接口只回前 100 帧,
+    //    一条东京的序列实际有 3507 帧 (62 公里), 不翻页就只能走 1.5 公里。
     if (action === 'sequence') {
       const id = String(q.id || '').trim();
       if (!id) return jsonResult(400, { ok: false, error: 'missing-id' });
-      const url = `${KARTAVIEW_BASE}/2.0/photo/?sequenceId=${encodeURIComponent(id)}`;
+      const page = Math.max(1, Math.min(2000, Number(q.page) || 1));
+      const url = `${KARTAVIEW_BASE}/2.0/photo/?sequenceId=${encodeURIComponent(id)}` +
+        (page > 1 ? `&page=${page}` : '');
       const r = await fetchUpstreamJson(url);
       if (!r.ok) {
         return jsonResult(502, { ok: false, error: 'sequence-upstream-failed', status: r.status });
       }
       const data = (r.parsed && r.parsed.result && r.parsed.result.data) || [];
-      return jsonResult(200, { ok: true, count: data.length, data });
+      return jsonResult(200, { ok: true, count: data.length, page, data });
     }
 
     // ---------- 抓图转 base64 ----------

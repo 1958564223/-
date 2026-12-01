@@ -2005,6 +2005,13 @@
 //     prompt-manager.js 0.0.38→0.0.39、modules/vision-image-service.js 0.0.37→0.0.38、
 //     modules/chat-list.js 0.0.39→0.0.40、modules/appearance-theme.js 0.0.88→0.0.89。
 //   · ⚠️ index.html 自己不带 ?v=，SW 对它是 cache-first → 必须 bump CACHE_VERSION。
+//
+// v0.2.145.0 之后 (2026-12-01): 云中漫步的街景数据改成【沿序列走】—— 不 bump CACHE_VERSION。
+//   改动的文件全是 network-first (带 ?v=) 或纯服务端, 升版本会让手机端重下 ~5MB 素材, 不划算:
+//   · modules/cove-sandbox.js        —— 街景按 sequenceIndex 排序后逐帧走 (见该文件顶部注释)
+//   · api/kartaview-proxy-core.js   —— 服务端: 序列分页透传 + 图片缓存
+//   · cove-sandbox/index.html 的 ?v= 0.1.0 → 0.1.1 (换掉 JS/CSS/小人包的 URL)
+//   · modules/cove-walk-host.js 的 iframe src ?v= 0.1.0 → 0.1.1
 const CACHE_VERSION = 'v0.2.145.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 

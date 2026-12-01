@@ -29,6 +29,9 @@
   const VERCEL_PROXY = '/api/kartaview-proxy';
 
   const RADIUS = 200;            // KartaView radius 上限约 200 米
+  // 【能不能连着走】的两个判据 (实测出来的, 不是拍的)
+  const SI_GAP_MAX = 3;          // sequenceIndex 差 <= 3 才算接得上 (真实数据偶尔缺 1~2 帧)
+  const STEP_MAX_M = 150;        // 相邻两帧真实距离 <= 150 米才走一步
   const FAV_KEY = 'coveWalkFavoritesV1';
   const FORWARD_THRESHOLD = 65;  // 教程 forwardLink 的同向阈值（度）
   const WALK_FRAME_MS = 180;     // 走路帧间隔（room-mcp-kit 的规范值）
@@ -45,9 +48,26 @@
     place: null,             // { name, display, country, lat, lng }
     anchor: null,            // { lat, lng } 当前站的位置
     viewHeading: 0,          // 当前朝向（度, 正北 0, 顺时针）
-    photos: [],              // 锚点附近照片
+    photos: [],              // 落点附近的种子照片 (用来建方向表)
+    // 【路线】2026-12-01: 以前只在半径内按朝向挑一张, 能看的画面就 1~2 张。
+    //   真实数据里一条序列 (sequence) 就是一次连续行车拍摄: 东京那条 3507 帧 / 62 公里,
+    //   巴黎 982 帧 / 18.7 公里。改成【沿序列走】才谈得上"旅游"。
+    route: {
+      seqId: null,           // 当前所在序列
+      frames: [],            // 当前序列已加载的帧
+      idx: 0,                // 当前是第几帧
+      nextPage: 2,           // 下一��要拉的页 (每页 100 帧)
+      done: false,           // 序列是不是已经到头
+      loading: false,        // 正在拉下一页
+      cache: {},             // seqId -> { frames, nextPage, done, loading }
+      dirs: [],              // 方向表: [{ seqId, heading, dist, photo }]
+      walked: 0              // 已经走了多少米
+    },
     current: null,           // 当前显示的那张
     failedVariants: {},      // { photoId: { url: true } } 已经挂掉的档位
+    prefetchTimer: null,     // 停稳后预取高清原图的定时器
+    prefetched: null,        // { photoId, dataUrl } 预取好的高清原图
+    prefetchJob: null,       // { photoId, promise } 正在拉的那张 (发问时可以等它)
     busy: false,
     walking: false,
     holdTimer: null,
@@ -221,19 +241,42 @@
     return !!constructImageUrl(photo, 'lth');
   }
 
-  /** 同一张照片的所有档位（从小到大），第一档是给 AI 用的 lth */
+  /**
+   * 给 AI 识图用的图片档位 —— 清晰度优先。
+   *
+   * ⚠️ 坑 (2026-12-01 实测): 2016/2017 年的老序列, API 返回的
+   *    imageLthUrl / imageProcUrl / imageThUrl 三个字段【全是 HTTP 500】,
+   *    但自己按 filepath + storage 拼出来的地址【全部 200】。
+   *    原来把坏的字段排在第一个, 代理每张图都要先试一次 500 才找到能用的,
+   *    而且最后拿到的是 lth (中清), AI 看到的细节不够。
+   *    → 自己拼的地址排前面, proc 档 (原图级, 实测 658KB) 优先。
+   */
   function imageVariants(photo) {
     if (!photo) return [];
     const out = [];
     const add = (u) => { if (u && out.indexOf(u) === -1) out.push(u); };
-    add(photo.imageLthUrl);
+    add(constructImageUrl(photo, 'proc'));
     add(constructImageUrl(photo, 'lth'));
     add(photo.imageProcUrl);
-    add(constructImageUrl(photo, 'proc'));
-    add(photo.imageThUrl);
+    add(photo.imageLthUrl);
     add(constructImageUrl(photo, 'th'));
+    add(photo.imageThUrl);
     const fu = photo.fileurlProc || photo.fileurl || '';
-    if (fu) ['lth', 'th', 'proc', 'full'].forEach((p) => add(fu.replace('{{sizeprefix}}', p)));
+    if (fu) ['proc', 'lth', 'th', 'full'].forEach((p) => add(fu.replace('{{sizeprefix}}', p)));
+    return out;
+  }
+
+  /** 屏幕显示用的档位 —— 体积小加载快 (lth 约 100-170KB, th 约 6KB) */
+  function thumbVariants(photo) {
+    if (!photo) return [];
+    const out = [];
+    const add = (u) => { if (u && out.indexOf(u) === -1) out.push(u); };
+    add(constructImageUrl(photo, 'lth'));
+    add(constructImageUrl(photo, 'th'));
+    add(photo.imageLthUrl);
+    add(photo.imageThUrl);
+    const fu = photo.fileurlProc || photo.fileurl || '';
+    if (fu) ['lth', 'th'].forEach((p) => add(fu.replace('{{sizeprefix}}', p)));
     return out;
   }
 
@@ -334,23 +377,9 @@
   // ================================================================ 街景 · 选图
 
   /** 选出当前朝向下最合适的一张照片 */
-  function pickPhoto(heading) {
-    if (!S.anchor) return null;
-    const pool = S.photos.map((p) => {
-      const h = num(p.heading);
-      const lat = num(p.lat);
-      const lng = num(p.lng);
-      if (h === null || lat === null || lng === null) return null;
-      const d = distanceMeters(S.anchor.lat, S.anchor.lng, lat, lng);
-      return { photo: p, heading: normDeg(h), lat, lng, dist: d, diff: angleDiff(h, heading) };
-    }).filter(Boolean).filter((x) => x.dist <= 95);
-
-    if (!pool.length) return null;
-    const usable = pool.filter((x) => hasAnyImage(x.photo) && !variantFailed(x.photo, imageVariants(x.photo)[0]));
-    const finalPool = usable.length ? usable : pool;
-    finalPool.sort((a, b) => (a.diff - b.diff) || (a.dist - b.dist));
-    return finalPool[0].photo;
-  }
+  /* 【已删】旧的 pickPhoto(heading): 在半径内按拍摄朝向挑一张。
+     这就是"只能看到 1~2 张画面"的根源 —— 一条序列几千帧, 它只取了其中一张。
+     现在由 buildDirections() + loadRoute() 接管。 */
 
   /** 同一张挂掉时的替补：同朝向 → 最近的 */
   function pickAlternatePhoto() {
@@ -380,7 +409,8 @@
       img.removeAttribute('src');
       return;
     }
-    const variants = imageVariants(photo).filter((u) => !variantFailed(photo, u));
+    // 显示用小一号的档位 (lth 约 100-170KB), proc 那种原图留给 AI 识图用
+    const variants = thumbVariants(photo).filter((u) => !variantFailed(photo, u));
     const src = variants[0] || '';
     if (src && img.getAttribute('src') !== src) img.setAttribute('src', src);
     img.classList.add('is-on');
@@ -518,7 +548,297 @@
     }
   }
 
-  // ================================================================ 街景 · 动作
+  // ================================================================ 街景 · 搜索与路线
+  //
+  // 【为什么改成"沿序列走"】(2026-12-01)
+  //   原来只在落点半径 200 米内, 按拍摄朝向挑一张照片 —— 所以永远只能看到 1~2 张画面,
+  //   用户反馈「东京就两张图」「凯旋门也只有一张图, 这没办法旅游」。
+  //   实际数据里: 一条序列 (sequenceId) = 一次连续行车拍摄, 东京有一条 3507 帧 / 62 公里,
+  //   巴黎 982 帧 / 18.7 公里, 北京 1440 帧 / 32 公里。半径内那十几张只是这条路上的一小口。
+  //   → 现在: 半径内的照片用来建【方向表】(每个方向一条路), 走的时候沿序列一帧一帧往前。
+
+  /**
+   * 在某个点周围找街景照片。
+   * KartaView 的 radius 上限 200 米, 所以中心点没数据时往东南西北各挪 ~150 米再查,
+   * 免得「故宫正门没拍到」这种落点偏差把整段路堵死。
+   */
+  async function fetchNearby(lat, lng) {
+    const spots = [
+      { lat: lat, lng: lng },
+      { lat: lat + 0.0014, lng: lng },
+      { lat: lat - 0.0014, lng: lng },
+      { lat: lat, lng: lng + 0.0019 },
+      { lat: lat, lng: lng - 0.0019 }
+    ];
+    const out = [];
+    const seen = {};
+    for (const sp of spots) {
+      try {
+        const res = await api('photos', { lat: sp.lat, lng: sp.lng, radius: RADIUS });
+        (res.data || []).forEach((p) => {
+          const k = String(p.id);
+          if (!seen[k]) { seen[k] = true; out.push(p); }
+        });
+      } catch (e) { /* 单个点查不到不算失败 */ }
+      if (out.length >= 10) break;
+    }
+    return out;
+  }
+
+  /** 照片在它所属序列里的序号 (接口给的是字符串) */
+  function siOf(photo) {
+    const v = num(photo && photo.sequenceIndex);
+    return v === null ? null : Math.round(v);
+  }
+
+  /** 把落点附近的种子照片按序列分组 —— 一条序列 = 一个方向 = 一条能走的路 */
+  function buildDirections(seeds, lat, lng) {
+    const groups = {};
+    (seeds || []).forEach((p) => {
+      const sid = p.sequenceId;
+      const plat = num(p.lat);
+      const plng = num(p.lng);
+      if (!sid || plat === null || plng === null) return;
+      // ⚠️ 有些序列【整条都没有图】(实测巴黎的 14858 / 47868: 400 帧的 filepath 全是空的,
+      //   图片 URL 字段也全空 —— 这批照片在 KartaView 上根本调不出画面)。
+      //   拐进这种街 = 画面一片空白 + AI 永远拿不到图, 直接剔掉。
+      if (!hasAnyImage(p)) return;
+      const d = distanceMeters(lat, lng, plat, plng);
+      const h = num(p.heading);
+      const g = groups[sid];
+      // 同一条序列取离落点最近的那一帧当代表
+      if (!g || d < g.dist) {
+        groups[sid] = {
+          seqId: sid, heading: h === null ? null : h, dist: d,
+          photo: p, si: siOf(p)
+        };
+      }
+    });
+    return Object.keys(groups).map((k) => groups[k]).sort((a, b) => a.dist - b.dist);
+  }
+
+  /** 某条序列的本地缓存 (帧表 + 已拉过的页) */
+  function routeEntry(seqId) {
+    const r = S.route;
+    let entry = r.cache[seqId];
+    if (!entry) {
+      entry = r.cache[seqId] = {
+        frames: [],        // 已合并的全部帧 (按 sequenceIndex 排好序)
+        pages: {},        // page 号 → 那一页的帧
+        pageOf: {},       // 帧 id → 这一帧是从第几页来的 (乱序序列里靠它精确回跳)
+        loading: {},      // page 号 → 正在拉的 promise
+        nextPage: 1,
+        done: false
+      };
+    }
+    return entry;
+  }
+
+  /**
+   * 拉一页序列帧。
+   * ⚠️⚠️ KartaView 的分页【顺序是乱的】—— 实测巴黎序列 8782 的第 1 页给的是
+   *    0,1,...,18,50,19,51,20,52 这种交织顺序, 一页 100 帧横跨 si 0~1151。
+   *    所以每一页拉回来都必须【按 sequenceIndex 重排】再用,
+   *    否则相邻数组元素会隔 2 公里 → 出现"往前走 2164 米"这种鬼话。
+   */
+  async function pullPage(seqId, page) {
+    const entry = routeEntry(seqId);
+    if (!page || page < 1) return [];
+    if (entry.pages[page]) return entry.pages[page];
+    if (entry.loading[page]) return entry.loading[page];
+
+    const job = (async () => {
+      let data = [];
+      try {
+        const res = await api('sequence', { id: seqId, page: page });
+        data = (res.data || []).slice();
+      } catch (e) { data = []; }
+      data.sort((a, b) => {
+        const x = siOf(a), y = siOf(b);
+        return (x === null ? 0 : x) - (y === null ? 0 : y);
+      });
+      entry.pages[page] = data;
+      // 记下每一帧是从哪一页来的 —— 乱序序列里 sequenceIndex 算不出页码,
+      // 收藏要精确回到同一张, 只能记住"它在哪一页"
+      data.forEach((f) => { entry.pageOf[String(f.id)] = page; });
+      if (data.length < 100) entry.done = true;      // 不足一整页 = 这条序列到头了
+      entry.nextPage = Math.max(entry.nextPage || 1, page + 1);
+
+      // 合并进总表: 按 sequenceIndex 排序 + 按 id 去重
+      const seen = {};
+      const all = entry.frames.concat(data);
+      all.sort((a, b) => {
+        const x = siOf(a), y = siOf(b);
+        return (x === null ? 0 : x) - (y === null ? 0 : y);
+      });
+      entry.frames = all.filter((f) => {
+        const k = String(f.id);
+        if (seen[k]) return false;
+        seen[k] = true;
+        return true;
+      });
+      if (S.route.seqId === seqId) {
+        S.route.frames = entry.frames;
+        S.route.nextPage = entry.nextPage;
+        S.route.done = entry.done;
+      }
+      return data;
+    })();
+
+    entry.loading[page] = job;
+    try { return await job; } finally { delete entry.loading[page]; }
+  }
+
+  /** 相邻两帧能不能连着走 (序号接得上 + 距离不离谱) */
+  function canStep(a, b) {
+    if (!a || !b) return false;
+    const sa = siOf(a), sb = siOf(b);
+    if (sa === null || sb === null) return false;
+    if (Math.abs(sb - sa) > SI_GAP_MAX) return false;
+    const d = distanceMeters(num(a.lat), num(a.lng), num(b.lat), num(b.lng));
+    return d > 0 && d <= STEP_MAX_M;
+  }
+
+  /**
+   * 把已加载的帧切成【连续段】。
+   * 有些序列中间整段缺失 (实测 si 99 直接跳到 600, 差 1 公里多), 那些地方走不通。
+   */
+  function routeRuns(entry) {
+    const frames = entry.frames || [];
+    const runs = [];
+    let cur = [];
+    for (let i = 0; i < frames.length; i++) {
+      if (!cur.length) { cur.push(i); continue; }
+      if (canStep(frames[cur[cur.length - 1]], frames[i])) cur.push(i);
+      else { runs.push(cur); cur = [i]; }
+    }
+    if (cur.length) runs.push(cur);
+    return runs;
+  }
+
+  /** 挑一段能走的: 离参照点最近、且帧数够 (调不出画面的帧不算数) */
+  function pickRun(entry, refLat, refLng, minLen) {
+    const need = minLen || 6;
+    let best = null;
+    routeRuns(entry).forEach((run) => {
+      if (run.length < need) return;
+      let near = -1, nearD = Infinity;
+      run.forEach((i) => {
+        const f = entry.frames[i];
+        if (!hasAnyImage(f)) return;      // 没画面的帧不能当落脚点
+        const d = distanceMeters(refLat, refLng, num(f.lat), num(f.lng));
+        if (d < nearD) { nearD = d; near = i; }
+      });
+      if (near < 0) return;
+      if (!best || nearD < best.dist) {
+        best = { run: run, near: near, dist: nearD, len: run.length };
+      }
+    });
+    return best;
+  }
+
+  /**
+   * 切到某条序列并定位到参照点附近。
+   * 关键: 种子帧可能在第 1694 帧 (首页只有 0~99 帧) —— 靠 sequenceIndex
+   * 直接算出它在哪一页, 【一跳到位】, 不用从头翻页。
+   */
+  async function loadRoute(seqId, ref) {
+    const r = S.route;
+    const entry = routeEntry(seqId);
+    r.seqId = seqId;
+    const seed = ref || {};
+    const si = (seed.si !== undefined && seed.si !== null) ? seed.si : siOf(seed.photo);
+    const refLat = (seed.lat !== undefined && seed.lat !== null) ? seed.lat : num(seed.photo && seed.photo.lat);
+    const refLng = (seed.lng !== undefined && seed.lng !== null) ? seed.lng : num(seed.photo && seed.photo.lng);
+    const startPage = (si !== null && si !== undefined) ? Math.floor(si / 100) + 1 : 1;
+
+    await pullPage(seqId, startPage);
+    let best = pickRun(entry, refLat, refLng, 6);
+    // 干净序列第一页就够; 乱序序列要多拉几页才拼得出连续段
+    if (!best) {
+      await pullPage(seqId, startPage + 1);
+      best = pickRun(entry, refLat, refLng, 6);
+    }
+    if (!best) {
+      await Promise.all([
+        pullPage(seqId, startPage + 2),
+        pullPage(seqId, Math.max(1, startPage - 1))
+      ]);
+      best = pickRun(entry, refLat, refLng, 6);
+    }
+    r.frames = entry.frames;
+    r.nextPage = entry.nextPage;
+    r.done = entry.done;
+    if (!best) { setStreetStatus('这条路取不到能走的照片。', true); return false; }
+    r.idx = best.near;
+    applyCurrentFrame(true);
+    return true;
+  }
+
+  /**
+   * 把当前帧设成画面, 并把小人的位置/朝向同步过去。
+   * syncHeading: true = 视线跟着这条路走 (走路时); false = 保留用户拖出来的视线 (转头时)。
+   */
+  function applyCurrentFrame(syncHeading) {
+    const r = S.route;
+    const f = r.frames[r.idx];
+    if (!f) return;
+    S.current = f;
+    const lat = num(f.lat), lng = num(f.lng);
+    if (lat !== null && lng !== null) S.anchor = { lat: lat, lng: lng };
+    const h = num(f.heading);
+    if (syncHeading && h !== null) S.viewHeading = h;
+    renderPhoto();
+    updateSpriteDir();
+    // ⚠️ 换帧了 → 之前预取的那张已经对不上号, 必须扔掉。
+    //   不扔的话, 发问时会拿旧图去比对 → 对不上 → 白等一趟网络 (实测就是这么问失败的)。
+    if (S.prefetched && String(S.prefetched.photoId) !== String(f.id)) S.prefetched = null;
+    schedulePrefetch();
+  }
+
+  /**
+   * 停稳 1.5 秒后, 把当前这一帧的【高清原图】先抓回来备着。
+   * 为什么要: AI 识图用的是 proc 档 (实测 480~650KB), 得让代理现去 CDN 拉,
+   *   走网慢的话要等十几秒, 聊天框那边干等着很难受。
+   * 走路时画面每 430ms 就换一张 → 定时器一直被重置 → 不会触发;
+   * 一停下来问话, 图已经在手上了, 发问几乎不用等。
+   */
+  function schedulePrefetch() {
+    if (S.prefetchTimer) clearTimeout(S.prefetchTimer);
+    S.prefetchTimer = setTimeout(() => {
+      S.prefetchTimer = null;
+      const photo = S.current;
+      if (!photo || S.busy) return;
+      const pid = String(photo.id);
+      if (S.prefetched && String(S.prefetched.photoId) === pid) return;
+      if (S.prefetchJob && S.prefetchJob.photoId === pid) return;   // 已经在拉了, 别重复
+      const cands = imageVariants(photo).filter((u) => !variantFailed(photo, u));
+      if (!cands.length) return;
+      const job = (async () => {
+        try {
+          const res = await api('image', { candidates: JSON.stringify(cands) });
+          // 抓的时候用户可能已经走远了 → 这张就不用了
+          if (res && res.dataUrl && S.current && String(S.current.id) === pid) {
+            S.prefetched = { photoId: pid, dataUrl: res.dataUrl };
+            return res.dataUrl;
+          }
+        } catch (e) { /* 预取失败无所谓, 发问时再抓一次 */ }
+        return null;
+      })();
+      S.prefetchJob = { photoId: pid, promise: job };
+    }, 1500);
+  }
+
+  function updateRouteStatus() {
+    const r = S.route;
+    const total = r.frames.length;
+    const head = compassText(S.viewHeading);
+    const dirCount = r.dirs.length;
+    let s = '这条街有 ' + total + ' 帧照片 · ' + head;
+    if (dirCount > 1) s += ' · 这儿 ' + dirCount + ' 条路可以转';
+    if (r.walked >= 1) s += ' · 已走 ' + Math.round(r.walked) + ' 米';
+    setStreetStatus(s);
+  }
 
   async function searchPlace(rawText) {
     const q = String(rawText || '').trim();
@@ -528,11 +848,41 @@
     setDeckStatus('正在找「' + q + '」……');
     try {
       const res = await api('geocode', { q: q });
-      const hit = (res.results && res.results[0]) || null;
-      if (!hit) { setDeckStatus('没找到「' + q + '」，换个说法试试。', true); return; }
-      const lat = num(hit.lat);
-      const lng = num(hit.lon);
-      if (lat === null || lng === null) { setDeckStatus('这个地点没有坐标。', true); return; }
+      const hits = res.results || [];
+      if (!hits.length) { setDeckStatus('没找到「' + q + '」，换个说法试试。', true); return; }
+
+      // ⚠️ 地理编码只回一条的时候, 落点稍微偏一点就变成「这地方没图」。
+      //   后端现在给 6 个候选, 挨个试, 哪个点有数据就用哪个。
+      const probes = hits.slice(0, 5)
+        .map((h) => ({ h: h, lat: num(h.lat), lng: num(h.lon) }))
+        .filter((x) => x.lat !== null && x.lng !== null);
+      if (!probes.length) { setDeckStatus('这个地点没有坐标。', true); return; }
+
+      const found = await Promise.all(probes.map(async (p) => {
+        try {
+          const r = await api('photos', { lat: p.lat, lng: p.lng, radius: RADIUS });
+          return { p: p, photos: r.data || [] };
+        } catch (e) { return { p: p, photos: [] }; }
+      }));
+      let best = found.filter((f) => f.photos.length).sort((a, b) => b.photos.length - a.photos.length)[0];
+
+      // 所有候选中心点都没数据 → 对第一个候选做偏移扫描
+      if (!best) {
+        const extra = await fetchNearby(probes[0].p.lat, probes[0].p.lng);
+        if (extra.length) best = { p: probes[0], photos: extra };
+      }
+      if (!best) {
+        const tried = probes.slice(0, 3)
+          .map((p) => String(p.h.display_name || '').split(' · ').slice(0, 2).join(' · '));
+        setDeckStatus('「' + q + '」这附近没有街景照片。'
+          + (tried.length ? '（试过：' + tried.join(' / ') + '）' : '')
+          + '换个更具体的名字试试 —— 比如带个景点名。', true);
+        return;
+      }
+
+      const hit = best.p.h;
+      const lat = best.p.lat;
+      const lng = best.p.lng;
       const shortName = shortPlaceName(hit.display_name, q);
       S.place = {
         name: shortName,
@@ -547,10 +897,58 @@
       S.viewHeading = 0;
       S.current = null;
       S.failedVariants = {};
+      S.photos = best.photos;
+      S.route = {
+        seqId: null, frames: [], idx: 0, nextPage: 2, done: false,
+        loading: false, cache: {}, dirs: [], walked: 0
+      };
       showCard(false);
       enterStreet();
-      setStreetStatus('到了：' + S.place.display);
-      await loadPhotos(true);
+
+      const dirs = buildDirections(S.photos, lat, lng);
+      S.route.dirs = dirs;
+      if (!dirs.length) {
+        setStreetStatus(S.photos.length
+          ? '这附近的照片都调不出画面，换个地方试试。'
+          : '这里没有可走的路线。换个地方试试。', true);
+        return;
+      }
+      setStreetStatus('正在把这条街的路铺开……');
+      // ⚠️ 序列的分页顺序是乱的, 有的序列光第一页拼不出连续段。
+      //   所以把最近几条候选的种子页【并行】拉回来, 挑一条真能走的。
+      //   实测: 东京站 10 条候选全部一步到位; 巴黎凯旋门 17 条里 8 条一步到位。
+      const cands = dirs.slice(0, 6);
+      await Promise.all(cands.map((d) => {
+        const page = (d.si !== null && d.si !== undefined) ? Math.floor(d.si / 100) + 1 : 1;
+        return pullPage(d.seqId, page);
+      }));
+      let chosen = null;
+      cands.forEach((d) => {
+        const run = pickRun(routeEntry(d.seqId), lat, lng, 6);
+        if (!run) return;
+        // 优先选【能走得长】的那条, 其次才看离落点近不近。
+        // (只按距离挑的话, 会挑到 78 帧的短序列, 而不是 100 帧的长街)
+        const score = run.len - Math.min(run.dist, 2000) / 50;
+        if (!chosen || score > chosen.score) chosen = { d: d, run: run, score: score };
+      });
+      if (!chosen) {
+        // 一条都接不起来 → 给最近的两条再各补两页 (乱序序列常常补完就通了)
+        for (const d of cands.slice(0, 2)) {
+          const page = (d.si !== null && d.si !== undefined) ? Math.floor(d.si / 100) + 1 : 1;
+          await pullPage(d.seqId, page + 1);
+          await pullPage(d.seqId, page + 2);
+          const run = pickRun(routeEntry(d.seqId), lat, lng, 6);
+          if (run && (!chosen || run.dist < chosen.run.dist)) chosen = { d: d, run: run };
+        }
+      }
+      if (!chosen) {
+        setStreetStatus('这附近拍的照片接不成一条路，换个地方试试。', true);
+        return;
+      }
+      await loadRoute(chosen.d.seqId, {
+        si: chosen.d.si, lat: num(chosen.d.photo.lat), lng: num(chosen.d.photo.lng)
+      });
+      updateRouteStatus();
     } catch (e) {
       setDeckStatus('找地点失败：' + ((e && e.message) || e), true);
     } finally {
@@ -558,6 +956,7 @@
     }
   }
 
+  /** 旧的"只拉半径内照片"流程 —— 保留给收藏恢复 / 兜底刷新用 */
   async function loadPhotos(firstLoad) {
     if (!S.anchor) return;
     try {
@@ -571,70 +970,182 @@
         if (firstLoad) setStreetStatus('这里没有街景照片。换个地方，或者往旁边挪一点。', true);
         return;
       }
-      if (S.current && !S.photos.some((p) => p.id === S.current.id)) S.current = null;
-      if (!S.current) {
-        // 第一眼: 挑一个【有图】的方向
-        const ranked = S.photos
-          .filter(hasAnyImage)
-          .map((p) => ({ p, diff: angleDiff(num(p.heading) || 0, S.viewHeading) }))
-          .sort((a, b) => a.diff - b.diff);
-        if (ranked.length) S.viewHeading = num(ranked[0].p.heading) || 0;
-        S.current = pickPhoto(S.viewHeading);
-      } else {
-        S.current = pickPhoto(S.viewHeading) || S.current;
+      const dirs = buildDirections(S.photos, S.anchor.lat, S.anchor.lng);
+      S.route.dirs = dirs;
+      if (!dirs.length) return;
+      if (!S.route.seqId || !S.route.frames.length) {
+        await loadRoute(dirs[0].seqId, {
+          si: dirs[0].si, lat: num(dirs[0].photo.lat), lng: num(dirs[0].photo.lng)
+        });
+        if (firstLoad) setStreetStatus('这一带有 ' + S.photos.length + ' 张街景照片。');
       }
-      renderPhoto();
-      updateSpriteDir();
-      // ⚠️ 走路时 loadPhotos 也会被调 —— 这时候【不要】改状态栏,
-      //   否则"往前走 X 米"刚显示就被"这一带有 N 张"顶掉了。
-      if (firstLoad) setStreetStatus('这一带有 ' + S.photos.length + ' 张街景照片。');
     } catch (e) {
       setStreetStatus('取街景失败：' + ((e && e.message) || e), true);
     }
   }
 
+  /**
+   * 转头: 优先在【当前这条街】里找朝向对得上的帧 (近一点, 画面衔接自然),
+   * 找不到再换到【别的街】—— 相当于你转过身, 看到的是对面那条路。
+   */
   function setHeading(deg) {
     S.viewHeading = normDeg(deg);
-    const next = pickPhoto(S.viewHeading);
-    if (next) S.current = next;
+    const r = S.route;
+
+    // ① 当前街道里, 找 120 米内朝向最接近的帧
+    if (r.frames.length && S.anchor) {
+      let best = -1, bestScore = Infinity;
+      r.frames.forEach((f, i) => {
+        const h = num(f.heading);
+        if (h === null) return;
+        if (!hasAnyImage(f)) return;      // 调不出画面的帧不能转过去
+        const d = distanceMeters(S.anchor.lat, S.anchor.lng, num(f.lat), num(f.lng));
+        if (d > 120) return;
+        const score = angleDiff(h, S.viewHeading) + d * 0.35;
+        if (score < bestScore) { bestScore = score; best = i; }
+      });
+      if (best >= 0 && Math.abs(angleDiff(num(r.frames[best].heading), S.viewHeading)) < 40) {
+        r.idx = best;
+        applyCurrentFrame(false);
+        return;
+      }
+    }
+
+    // ② 换到别的街 (方向最接近、离得最近的那条)
+    const dirs = r.dirs;
+    if (dirs.length) {
+      const cur = dirs.find((d) => d.seqId === r.seqId);
+      let best = null;
+      dirs.forEach((d) => {
+        if (d.seqId === r.seqId) return;
+        if (cur && d.heading !== null && cur.heading !== null
+          && angleDiff(d.heading, cur.heading) < 25) return;   // 迟滞: 别一点点角度就跳
+        const diff = d.heading === null ? 180 : angleDiff(d.heading, S.viewHeading);
+        const score = diff + d.dist * 0.2;
+        if (!best || score < best.score) best = { d: d, score: score, diff: diff };
+      });
+      if (best && best.diff <= 60) {
+        loadRoute(best.d.seqId, {
+          si: best.d.si, lat: num(best.d.photo.lat), lng: num(best.d.photo.lng)
+        });
+        setStreetStatus('转向 ' + compassText(S.viewHeading)
+          + ' · 那边那条街离你 ' + Math.round(best.d.dist) + ' 米');
+        return;
+      }
+    }
+
     renderPhoto();
     updateSpriteDir();
+    setStreetStatus('这个方向没有拍到。左右拖一拖看看别的方向。', true);
   }
 
   function turn(delta) { setHeading(S.viewHeading + delta); }
 
-  /** 往前走一步: 取【前方】最近的一张（不是最远的那张, 否则一步就跨半条街） */
-  function stepForward() {
-    if (!S.anchor) { setStreetStatus('先搜一个地方。', true); return false; }
-
-    const pool = S.photos.map((p) => {
-      const h = num(p.heading);
-      const lat = num(p.lat);
-      const lng = num(p.lng);
-      if (h === null || lat === null || lng === null) return null;
-      if (!hasAnyImage(p)) return null;
-      return {
-        p: p, h: h, lat: lat, lng: lng,
-        dist: distanceMeters(S.anchor.lat, S.anchor.lng, lat, lng),
-        diff: angleDiff(h, S.viewHeading)
-      };
-    }).filter(Boolean).filter((x) => x.dist >= 4);
-
-    if (!pool.length) return false;
-
-    let pick = pool.filter((x) => x.diff <= FORWARD_THRESHOLD);
-    if (!pick.length) pick = pool;
-    if (!pick.length) return false;
-    pick.sort((a, b) => (a.dist - b.dist) || (a.diff - b.diff));
-
-    const target = pick[0];
-    S.anchor = { lat: target.lat, lng: target.lng };
-    S.current = target.p;
-    renderPhoto();
-    updateSpriteDir();
-    setStreetStatus('往前走 ' + Math.round(target.dist) + ' 米，' + compassText(S.viewHeading) + '。');
-    return true;
+  /**
+   * 从当前帧往后找下一帧: 要接得上, 还得【调得出画面】——
+   * 有些序列里混着没有图片地址的帧 (filepath 是空的), 停在那儿就是一片空白。
+   */
+  function findNextFrame(frames, idx) {
+    for (let i = idx + 1; i < frames.length; i++) {
+      if (!canStep(frames[i - 1], frames[i])) break;
+      if (!hasAnyImage(frames[i])) continue;
+      return i;
+    }
+    return -1;
   }
+
+  /**
+   * 往前走一步 = 沿当前序列前进一帧 (实测帧距中位 14~22 米)。
+   * 走到一段的末尾 → 看看能不能接上附近另一条街; 都不能 → 才算真的到头了。
+   */
+  async function stepForward() {
+    const r = S.route;
+    if (!r.seqId || !r.frames.length) { setStreetStatus('先搜个地方。', true); return false; }
+    const entry = routeEntry(r.seqId);
+
+    const cur = r.frames[r.idx];
+    let nextIdx = findNextFrame(r.frames, r.idx);
+    // 当前这张自己就没画面 → 往前挪到第一张调得出来的
+    if (nextIdx < 0 && !hasAnyImage(cur)) {
+      for (let i = r.idx + 1; i < r.frames.length; i++) {
+        if (!canStep(r.frames[i - 1], r.frames[i])) break;
+        if (hasAnyImage(r.frames[i])) { nextIdx = i; break; }
+      }
+    }
+
+    // ① 下一帧接得上 → 走
+    if (nextIdx >= 0) {
+      const nxt = r.frames[nextIdx];
+      const d = distanceMeters(num(cur.lat), num(cur.lng), num(nxt.lat), num(nxt.lng));
+      r.idx = nextIdx;
+      r.walked += d;
+      applyCurrentFrame(true);
+      setStreetStatus('往前走 ' + Math.round(d) + ' 米 · ' + compassText(S.viewHeading)
+        + ' · 这条街还有 ' + (r.frames.length - r.idx) + ' 帧');
+      // 快到末尾时后台预取下一页, 免得玩家走到头突然卡住
+      if (r.idx >= r.frames.length - 10 && !entry.done) pullPage(r.seqId, entry.nextPage);
+      return true;
+    }
+
+    // ② 接不上 → 先把后面的页拉下来看看能不能补上 (乱序序列常常补几页就接上了)
+    if (!entry.done && entry.nextPage) {
+      const p = entry.nextPage;
+      await pullPage(r.seqId, p);
+      await pullPage(r.seqId, p + 1);
+      const e2 = routeEntry(r.seqId);
+      r.frames = e2.frames;
+      r.nextPage = e2.nextPage;
+      const i2 = findNextFrame(r.frames, r.idx);
+      if (i2 >= 0) {
+        const c2 = r.frames[r.idx];
+        const n2 = r.frames[i2];
+        const d = distanceMeters(num(c2.lat), num(c2.lng), num(n2.lat), num(n2.lng));
+        r.idx = i2;
+        r.walked += d;
+        applyCurrentFrame(true);
+        setStreetStatus('往前走 ' + Math.round(d) + ' 米 · ' + compassText(S.viewHeading)
+          + ' · 这条街还有 ' + (r.frames.length - r.idx) + ' 帧');
+        return true;
+      }
+    }
+
+    // ③ 还是接不上 → 换到相邻的街
+    const next = findNextRoute();
+    if (next) {
+      const ok = await loadRoute(next.seqId, next.ref);
+      if (ok) {
+        setStreetStatus('接上旁边那条街 · ' + compassText(S.viewHeading));
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** 找一条能接上的街: 离当前末端最近、方向别差太远 */
+  function findNextRoute() {
+    const r = S.route;
+    const tail = r.frames[r.frames.length - 1];
+    if (!tail) return null;
+    const tailLat = num(tail.lat), tailLng = num(tail.lng);
+    const tailHead = num(tail.heading);
+    if (tailLat === null || tailLng === null) return null;
+    let best = null;
+    (r.dirs || []).forEach((d) => {
+      if (d.seqId === r.seqId) return;
+      if (tailHead !== null && d.heading !== null && angleDiff(d.heading, tailHead) > 90) return;
+      const dist = distanceMeters(tailLat, tailLng, num(d.photo.lat), num(d.photo.lng));
+      if (!best || dist < best.dist) {
+        best = {
+          seqId: d.seqId, dist: dist,
+          ref: { si: d.si, lat: num(d.photo.lat), lng: num(d.photo.lng) }
+        };
+      }
+    });
+    return best;
+  }
+
+  /* 【旧实现已删】以前只在半径内按朝向挑一张照片 —— 所以永远只能看到 1~2 张画面。
+     现在改成沿序列走, 见上面的 stepForward()。 */
 
   /** 按住前进: 连着走。走不动了就停。 */
   function startHoldWalk() {
@@ -642,16 +1153,22 @@
     S.walking = true;
     if (D.forward) D.forward.classList.add('is-walking');
     setSpriteWalking(true);
-    const tick = () => {
+    let busy = false;
+    const tick = async () => {
       if (!S.walking) return;
-      const ok = stepForward();
-      if (!ok) {
+      if (busy) return;              // 上一步还在拉网络, 别叠着来
+      busy = true;
+      let ok = false;
+      try { ok = await stepForward(); } catch (e) { ok = false; }
+      busy = false;
+      if (!ok && S.walking) {
         stopHoldWalk();
         setStreetStatus('前面没路了，转转头看看别处。', true);
         return;
       }
-      // 顺手把这一带的新照片拉进来, 连着走才不断粮
-      loadPhotos(false);
+      // ⚠️ 以前这里每一步都 loadPhotos(false) 重新拉一遍半径内的照片 ——
+      //   现在走路是沿序列一帧一帧往前, 后面由 pullPage 预取,
+      //   每步再发一次网络请求只会把步进卡得一顿一顿的。
     };
     tick();
     S.holdTimer = setInterval(tick, HOLD_STEP_MS);
@@ -763,14 +1280,34 @@
     try {
       // 只喂【当前这张照片】自己的档位 —— 邻居照片的构图不一样, 喂错就成了「看错图」
       const candidates = imageVariants(S.current).filter((u) => !variantFailed(S.current, u));
-      if (!candidates.length) throw new Error('这张照片的源图暂时取不到');
-      const imgRes = await api('image', { candidates: JSON.stringify(candidates) });
-      if (!imgRes || !imgRes.dataUrl) throw new Error('这张照片的源图暂时取不到');
 
-      let dataUrl = imgRes.dataUrl;
+      // 停稳之后已经预取过 → 直接用, 不用再等一趟网络
+      const pid = String(S.current.id);
+      let dataUrl = null;
+      if (S.prefetched && String(S.prefetched.photoId) === pid) {
+        dataUrl = S.prefetched.dataUrl;
+        S.prefetched = null;
+      } else if (S.prefetchJob && S.prefetchJob.photoId === pid) {
+        // 预取还在路上 → 等它, 别再发一遍一样的请求
+        try { dataUrl = await S.prefetchJob.promise; } catch (e) { dataUrl = null; }
+        S.prefetchJob = null;
+      }
+      if (!dataUrl) {
+        if (!candidates.length) throw new Error('这张照片的源图暂时取不到');
+        // 现抓。KartaView 的图 CDN 时不时 500/超时 → 失败再来一次
+        for (let attempt = 0; attempt < 2 && !dataUrl; attempt++) {
+          try {
+            const imgRes = await api('image', { candidates: JSON.stringify(candidates) });
+            if (imgRes && imgRes.dataUrl) dataUrl = imgRes.dataUrl;
+          } catch (e) {
+            if (attempt === 0) await new Promise((r) => setTimeout(r, 1200));
+          }
+        }
+        if (!dataUrl) throw new Error('这张照片的源图暂时取不到');
+      }
       if (rect) {
         try {
-          dataUrl = await cropToFrame(imgRes.dataUrl, rect, 1280);
+          dataUrl = await cropToFrame(dataUrl, rect, 1280);
         } catch (e) {
           // 裁剪失败就用原图, 至少还能问
           console.warn('[CoveWalk] 裁剪失败, 用整张原图', e);
@@ -872,6 +1409,10 @@
       lng: S.anchor.lng,
       heading: Math.round(S.viewHeading),
       photoId: S.current.id,
+      // 存上序列 id + 帧序号 + 它来自第几页 —— 回来的时候能直接回到【同一条街】的同一张
+      seqId: S.route.seqId,
+      seqIndex: num(S.current.sequenceIndex),
+      seqPage: (routeEntry(S.route.seqId).pageOf || {})[String(S.current.id)] || null,
       ts: Date.now()
     };
     const idx = S.favorites.findIndex((f) => f.photoId === item.photoId);
@@ -927,9 +1468,41 @@
     S.viewHeading = normDeg(f.heading || 0);
     S.current = null;
     S.failedVariants = {};
+    S.route = {
+      seqId: null, frames: [], idx: 0, nextPage: 2, done: false,
+      loading: false, cache: {}, dirs: [], walked: 0
+    };
     enterStreet();
     setStreetStatus('回到「' + f.name + '」。');
     await loadPhotos(true);
+    // 收藏时记了序列 id + 帧序号 + 它来自第几页 → 一跳回到【同一条街】的同一张
+    if (f.seqId) {
+      const si = num(f.seqIndex);
+      // ⚠️ 乱序序列里 sequenceIndex 算不出页码 (第 12 页可能装着第 1162 帧也可能装着第 1409 帧),
+      //   所以优先用收藏时记下的"来自第几页"; 老收藏没记这个, 才退回按序号算。
+      let page = num(f.seqPage);
+      if (page === null) page = (si !== null) ? Math.floor(si / 100) + 1 : 1;
+      await pullPage(f.seqId, page);
+      await loadRoute(f.seqId, { si: si, lat: f.lat, lng: f.lng });
+      let i = S.route.frames.findIndex((x) => String(x.id) === String(f.photoId));
+      if (i < 0) {
+        // 这一页没有 → 前后各补一页再找 (乱序序列有可能分在隔壁页)
+        await pullPage(f.seqId, page + 1);
+        await pullPage(f.seqId, Math.max(1, page - 1));
+        S.route.frames = routeEntry(f.seqId).frames;
+        i = S.route.frames.findIndex((x) => String(x.id) === String(f.photoId));
+      }
+      if (i >= 0 && !hasAnyImage(S.route.frames[i])) i = -1;   // 那一帧调不出画面
+      if (i < 0) {
+        // 退到同一个位置附近、最近的一张调得出画面的帧
+        const near = pickRun(routeEntry(f.seqId), f.lat, f.lng, 1);
+        if (near) { S.route.idx = near.near; applyCurrentFrame(true); }
+      } else {
+        S.route.idx = i;
+        applyCurrentFrame(true);
+      }
+    }
+    updateRouteStatus();
   }
 
   // ================================================================ 面板
@@ -1591,21 +2164,29 @@
     D.photo.addEventListener('error', () => {
       const cur = D.photo.getAttribute('src');
       if (S.current) markVariantFailed(S.current, cur);
-      const variants = imageVariants(S.current).filter((u) => !variantFailed(S.current, u));
+      // ① 先换一档同图
+      const variants = thumbVariants(S.current).filter((u) => !variantFailed(S.current, u));
       if (variants.length) {
         D.photo.setAttribute('src', variants[0]);
         return;
       }
-      if (altTries < 4) {
+      // ② 这张彻底没图 → 沿当前这条路往后跳一帧 (序列里前后帧是同一段路, 画面衔接得上)
+      if (altTries < 6) {
         altTries += 1;
+        const r = S.route;
+        if (r.frames.length && r.idx < r.frames.length - 1) {
+          r.idx += 1;
+          applyCurrentFrame(true);
+          return;
+        }
         const alt = pickAlternatePhoto();
         if (alt) {
           S.current = alt;
-          const av = imageVariants(alt).filter((u) => !variantFailed(alt, u));
+          const av = thumbVariants(alt).filter((u) => !variantFailed(alt, u));
           if (av.length) { D.photo.setAttribute('src', av[0]); updateSpriteDir(); return; }
         }
       }
-      setStreetStatus('这张照片的源图暂时取不到，换个方向看看。', true);
+      setStreetStatus('这张照片的源图暂时取不到，往前走一步试试。', true);
     });
     D.photo.addEventListener('load', () => { altTries = 0; D.photo.classList.add('is-on'); });
   }
