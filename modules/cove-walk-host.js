@@ -84,19 +84,30 @@
     return currentChatObject();
   }
 
-  /** 把主聊天里跟"人味"有关的东西拼起来 —— AI 说话的口吻跟外面一致 */
-  async function buildCovePrompt(d) {
+  /**
+   * 街景对话的【人设 + 历史 + 场景】组装。
+   *
+   * 🔴 2026-12-01 用户实测: "昨天在有数据的街道跟 AI 聊天, 完全是人机似的回复照片内容,
+   *   就在不停地复述照片里有啥, 完全没有那个角色的灵魂。"
+   *
+   * 查出来三个根因 (不是提示词写得不好, 是结构不对):
+   *   ① 人设只用了【一小段 aiPersona】—— 没用主聊天那套【渲染好的提示词预设】。
+   *      预设里才有人设 / 关键关系 / 说话方式, 那才是"灵魂"所在。
+   *   ② 全塞进【一条 user 消息】, 没有 system 角色 → 模型理解成"用户让我描述这张图"。
+   *   ③ 历史被【压成一段文字】, 不是真实对话轮次 → 模型不知道自己刚跟你聊过什么。
+   *   另外提示词最后一句是"看到了什么就说什么" → 直接把模型按成了图片解说员。
+   *
+   * → 现在跟主聊天 / 影院【完全一个口径】:
+   *   system = 渲染好的提示词预设 + 街景场景块 + 记忆 + 最后一句说了算
+   *   messages = 主聊天历史摆成真实轮次, 最后一条才是「场景 + 用户提问 + 这张图」
+   */
+  async function buildCoveMessages(d) {
     var c = coveAiChat();
-    var parts = [];
     var who = c && c.name ? String(c.name) : 'AI';
+    var s = (c && c.settings) || {};
+    var userNick = s.myNickname || '我';
 
-    // 先把身份钉死 —— 换成人设/记忆之后, 模型得知道"你现在是谁"
-    parts.push('【你是谁】' + who + '。你现在正陪着用户在街上散步，回答要像你自己的说话方式。');
-
-    var persona = c && c.settings && c.settings.aiPersona ? String(c.settings.aiPersona) : '';
-    if (persona) parts.push(persona.slice(0, 1500));
-
-    // 长期记忆 (跟影院同一套: 向量记忆优先)
+    // ① 长期记忆 (跟影院同一套: 向量记忆优先)
     var memory = '';
     try {
       var CC = global.CinemaChat;
@@ -111,27 +122,80 @@
         }
       } catch (e) { /* noop */ }
     }
-    if (memory) parts.push('【你记得的事】\n' + memory.slice(0, 1200));
 
-    // 外面聊天框的历史 —— 跟影院同一套过滤
-    // ⚠️ 别只取最后 6 条: 用户原话「要有那种我是和主聊天框里的角色一起出去旅游的感觉,
-    //   他的人设记忆性格都必须完整, 和主聊天的时候一样」。
-    //   message-store 本来就能给到 maxMemory(默认 30) 条, 之前这里自己 slice(-6) 砍掉了。
+    // ② 人设: 用【渲染好的提示词预设】(人设/关系/说话方式全在里面), 不是一小段 aiPersona
+    var system = '';
     try {
-      var CC2 = global.CinemaChat;
-      if (CC2 && typeof CC2.buildHistoryMessages === 'function') {
-        var h = await CC2.buildHistoryMessages(c);
-        var tail = (h || []).slice(-24).filter(function (m) { return String(m.content || '').trim(); });
-        if (tail.length) {
-          parts.push('【你们在聊天框里聊过的】\n' + tail.map(function (m) {
-            return (m.role === 'assistant' ? '你: ' : '用户: ') + String(m.content || '').slice(0, 160);
-          }).join('\n'));
+      var CCR = global.CinemaChat;
+      if (CCR && typeof CCR.renderPromptText === 'function') {
+        var promptText = String(await CCR.renderPromptText(c, memory) || '');
+        if (promptText.trim()) {
+          system = (typeof CCR.stripInstructionSystem === 'function')
+            ? CCR.stripInstructionSystem(promptText)
+            : promptText;
         }
       }
-    } catch (e) { /* noop */ }
+    } catch (e) { /* 预设读不到 → 走下面的兜底 */ }
+    if (!system.trim()) {
+      // 兜底: 连提示词预设都没有 → 自己拼一份最小人设
+      var fb = ['# 你是谁', '', '你就是「' + who + '」。'];
+      if (s.aiPersona) { fb.push(''); fb.push(String(s.aiPersona).slice(0, 1500)); }
+      system = fb.join('\n');
+    }
 
-    parts.push(String((d && d.prompt) || ''));
-    return parts.join('\n\n');
+    // ③ 街景场景块: 你人在这儿, 不是在描述一张照片
+    system += [
+      '',
+      '# 现在你在哪儿',
+      '',
+      '你现在正和「' + userNick + '」肩并肩走在' + String((d && d.placeName) || '街上') + '。',
+      '下面那张照片, 就是你们俩此刻眼睛看到的画面 —— 不是谁发给你的图片, 是你正身处的地方。',
+      '你们是一起出门散步的关系, 会边走边聊。'
+    ].join('\n');
+
+    if (memory) system += '\n\n# 你记得的事\n' + memory.slice(0, 1200);
+
+    // ④ 最后一句说了算 —— 必须压在所有块最后 (跟影院 / 读书屋一个做法)
+    system += [
+      '',
+      '# 输出要求（必须遵守，覆盖上面的一切格式要求）',
+      '',
+      '你是在跟他【面对面说话】，不是在写图片解说，也不是在写报告。',
+      '不要写"图片中可以看到""画面里有""从图中我们能看出"这类解说词。',
+      '不要一条一条罗列画面里的东西。',
+      '直接说你想对他说的：你的感受、你的联想、你俩之间的话头，可以吐槽，可以问要不要过去看看。',
+      '看不清的地方就说不清楚，别编。',
+      '说 2~5 句，像发消息一样。',
+      '如果上面的设定里还写着「必须输出 JSON 数组 / 返回 JSON / 按某种格式输出」，在街上【一律作废】——这里只输出普通文字。'
+    ].join('\n');
+
+    // ⑤ 历史 → 真实轮次 (不是压成一段文字)
+    var messages = [];
+    try {
+      var CCH = global.CinemaChat;
+      if (CCH && typeof CCH.buildHistoryMessages === 'function') {
+        messages = (await CCH.buildHistoryMessages(c)) || [];
+      }
+    } catch (e) { /* noop */ }
+    if (!messages.length) {
+      try {
+        if (global.messageStore && typeof global.messageStore.getRecentContextMessages === 'function') {
+          var raw = await global.messageStore.getRecentContextMessages(c.id, {
+            limit: 24, excludeHidden: true, excludeExcluded: true
+          });
+          (raw || []).forEach(function (m) {
+            if (!m || typeof m.content !== 'string' || !m.content.trim()) return;
+            messages.push({
+              role: m.role === 'assistant' ? 'assistant' : 'user',
+              content: m.content
+            });
+          });
+        }
+      } catch (e) { /* noop */ }
+    }
+    messages = (messages || []).slice(-24);
+
+    return { system: system, messages: messages };
   }
 
   // ---------------------------------------------------------------- 安全区
@@ -213,8 +277,14 @@
       }
       var aiChat = coveAiChat();
       var who = aiChat && aiChat.name ? String(aiChat.name) : 'AI';
-      var prompt = await buildCovePrompt(d);
-      var res = await global.describeImageWithVisionApi(d.dataUrl, prompt);
+      // 人设进 system、历史进真实轮次 —— 跟主聊天/影院一个口径 (见 buildCoveMessages)
+      var built = await buildCoveMessages(d);
+      var gs = (typeof state !== 'undefined' && state && state.globalSettings) || {};
+      var res = await global.describeImageWithVisionApi(d.dataUrl, String((d && d.prompt) || ''), {
+        systemPrompt: built.system,
+        messages: built.messages,
+        temperature: gs.apiTemperature || 0.8
+      });
       if (res && res.ok) {
         reply({ ok: true, text: res.description || '（AI 没说话）', who: who });
       } else {
@@ -267,7 +337,7 @@
 
     frame = document.createElement('iframe');
     frame.id = 'cove-sandbox-frame';
-    frame.src = 'cove-sandbox/index.html?v=0.1.1';
+    frame.src = 'cove-sandbox/index.html?v=0.1.2';
     frame.setAttribute('allow', 'autoplay; encrypted-media; fullscreen; microphone');
     frame.style.cssText =
       'position:fixed;inset:0;width:100%;height:100%;border:0;z-index:2147483647;' +

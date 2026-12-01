@@ -1238,7 +1238,7 @@
 
   function buildAskPrompt(frozen, question, recentLog) {
     const lines = [];
-    lines.push('你正陪着用户在街上散步。下面这张照片，就是用户此刻眼睛看到的那一帧（实拍，不是示意图）。');
+    lines.push('你们正一起在街上走着。下面这张照片，就是你俩此刻眼睛看到的画面。');
     lines.push('');
     lines.push('【地点】' + frozen.placeName);
     lines.push('【经纬度】' + frozen.lat.toFixed(5) + ', ' + frozen.lng.toFixed(5));
@@ -1251,9 +1251,11 @@
     }
     lines.push('【用户问】' + question);
     lines.push('');
-    lines.push('请只依据这张照片回答：看到了什么就说什么，看不清或照片里没拍到的部分，' +
-      '直接说「这张照片里看不到」，不要猜测、不要编造。');
-    lines.push('用中文回答，控制在 6 句以内。');
+    // ⚠️ 这里【不要】再写"请只依据这张照片回答: 看到了什么就说什么…控制在 6 句以内"。
+    //   2026-12-01 用户实测: 那句话直接把模型按成了图片解说员 —— 回出来全是
+    //   "画面里可以看到…""地上有…", 完全没有角色的灵魂 (用户原话: 完全是人机似的)。
+    //   "别写成解说词"的规矩现在放在【系统提示】的最后一句 (宿主那边) —— 那边才是它该待的地方。
+    lines.push('就像你们平时聊天那样回他。说你想说的，别替他写解说词。');
     return lines.join('\n');
   }
 
@@ -1315,7 +1317,7 @@
       }
 
       const prompt = buildAskPrompt(frozen, q, S.log.slice(0, -1));
-      const ans = await askHost(dataUrl, prompt, q);
+      const ans = await askHost(dataUrl, prompt, q, frozen.placeName);
       const text = ans.text;
       const who = ans.who || S.aiName;
       pushLog('ai', text, who);
@@ -1343,7 +1345,7 @@
   }
 
   /** 请宿主代打识图（沙盒里没有主 API 的配置, 也没有识图模块） */
-  function askHost(dataUrl, prompt, question) {
+  function askHost(dataUrl, prompt, question, placeName) {
     return new Promise((resolve, reject) => {
       const requestId = 'ask-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
       const timer = setTimeout(() => {
@@ -1362,7 +1364,8 @@
         requestId: requestId,
         dataUrl: dataUrl,
         prompt: prompt,
-        question: String(question || '')
+        question: String(question || ''),
+        placeName: String(placeName || '')
       });
     });
   }
