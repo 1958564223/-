@@ -202,7 +202,8 @@ async function handleWalk(query) {
   const n = lat + degWindow;
   const bbox = `${w.toFixed(6)},${s.toFixed(6)},${e.toFixed(6)},${n.toFixed(6)}`;
 
-  const cacheKey = `${bbox}|${wantRadius}`;
+  // 缓存键加 v2: 取数口径变了 (带 is_pano 过滤), 别复用旧实例里那份"0 张全景"的结果
+  const cacheKey = `v2|${bbox}|${wantRadius}`;
   const hit = walkCache.get(cacheKey);
   if (hit && Date.now() - hit.t < WALK_TTL_MS) {
     return jsonResult(200, { ...hit.v, cached: true });
@@ -214,20 +215,51 @@ async function handleWalk(query) {
   //   手机上贴不进纹理 (MAX_TEXTURE_SIZE 边缘) 直接黑屏, 下载也慢。
   //   也不要改动 stp 参数往大改 —— CDN 会 403 (签名锁死了原档位)。
   const fields = 'id,computed_geometry,compass_angle,captured_at,is_pano,thumb_1024_url,thumb_2048_url';
-  const url =
-    `${GRAPH_BASE}/images?access_token=${encodeURIComponent(token)}` +
-    `&fields=${encodeURIComponent(fields)}&bbox=${bbox}&limit=400`;
 
-  let data;
-  try {
-    const json = await fetchJson(url);
-    data = Array.isArray(json?.data) ? json.data : [];
-  } catch (err) {
-    return jsonResult(502, {
-      ok: false,
-      error: 'Mapillary 上游请求失败',
-      detail: String(err && err.message ? err.message : err)
-    });
+  // ⚠️【2026-12-02 修】必须带 is_pano=true。
+  //   不带的时候, bbox 里前 400 条会被普通行车照片占满 → 一张全景都轮不到,
+  //   于是"东京站 / 京都站 / 二条城"这种明明躺着几百张全景的地方被当成"没源"。
+  //   实测 (同一 bbox / limit=400): 东京站 不带=0 张 → 带=400 张;
+  //                                京都站 0 → 50+;  二条城 0 → 20+。
+  //
+  // ⚠️ 但"带了过滤但 bbox 里凑不满 limit"时, Mapillary 直接返回 500
+  //   ("Checked 15000 images without finding 400 inside the bbox that match the filters")
+  //   —— 这个错【不代表没源】, 只代表"比 limit 少"。所以 limit 从大到小退一档,
+  //   退到底还不行才当成这片真没全景 (神泉苑就是这样: 连 limit=20 都凑不满)。
+  const LIMITS = [120, 30];
+  let data = null;
+  let lastErr = null;
+  let sparse = false;
+
+  for (const limit of LIMITS) {
+    const url =
+      `${GRAPH_BASE}/images?access_token=${encodeURIComponent(token)}` +
+      `&fields=${encodeURIComponent(fields)}&bbox=${bbox}&is_pano=true&limit=${limit}`;
+    try {
+      const json = await fetchJson(url);
+      data = Array.isArray(json?.data) ? json.data : [];
+      break;
+    } catch (err) {
+      lastErr = err;
+      // "凑不满 limit" 是稀疏, 不是故障 → 退一档再试
+      if (/without finding/i.test(String(err && err.message))) { sparse = true; continue; }
+      return jsonResult(502, {
+        ok: false,
+        error: 'Mapillary 上游请求失败',
+        detail: String(err && err.message ? err.message : err)
+      });
+    }
+  }
+
+  if (data === null) {
+    if (!sparse) {
+      return jsonResult(502, {
+        ok: false,
+        error: 'Mapillary 上游请求失败',
+        detail: String(lastErr && lastErr.message ? lastErr.message : lastErr)
+      });
+    }
+    data = [];   // 这片确实没几张全景
   }
 
   const panos = data.filter((r) => r && r.is_pano === true);
