@@ -115,9 +115,12 @@ button { font-family: inherit; }
   line-height: 1.6;
   padding: 2px 9px;
   border-radius: 999px;
-  background: rgba(16, 12, 30, .62);
-  border: 1px solid var(--cove-line);
-  color: var(--cove-text);
+  /* 2026-12-02: 跟卡片统一成奶油色小牌子 —— 原来是深色半透明,
+     压在明亮的卡通背景上像块补丁, 跟"可爱风格"不是一套 */
+  background: rgba(255, 252, 243, .95);
+  border: 1.5px solid rgba(208, 156, 92, .7);
+  color: #7a5028;
+  box-shadow: 0 3px 8px rgba(120, 80, 40, .22);
   white-space: nowrap;
   opacity: 0;
   transition: opacity .2s ease;
@@ -133,9 +136,9 @@ button { font-family: inherit; }
    圆的空角只有左上一个三角区, 云朵按这个三角收小到 18% 宽, 右下角刚好切在圆外。 */
 .cove-hotspot-cloud {
   left: .5%;
-  top: 27%;
-  width: 18%;
-  height: 6.8%;
+  top: 26.5%;
+  width: 19%;
+  height: 7.1%;
   animation: cove-float 7s ease-in-out infinite;
 }
 /* 手机上没有 hover, 收藏入口的提示常亮 */
@@ -144,10 +147,10 @@ button { font-family: inherit; }
    放在右上那片空角 (x 82~98%), 同样整块切在卡片圆外面;
    盒子按素材比例 (balloon.png 0.728:1) 收紧, 不再是一大块空气。 */
 .cove-hotspot-balloon {
-  left: 82%;
-  top: 26.5%;
-  width: 16%;
-  height: 12.3%;
+  left: 80%;
+  top: 26%;
+  width: 17%;
+  height: 13.2%;
   animation: cove-float 9s ease-in-out infinite reverse;
 }
 /* 语音开着: 轮廓泛金光 */
@@ -193,20 +196,17 @@ button { font-family: inherit; }
 .cove-card {
   position: absolute;
   left: 50%;
-  top: 44%;
-  width: 66%;
-  aspect-ratio: 1 / 1;
+  top: 38%;
+  width: 56%;
   transform: translate(-50%, -50%);
-  border-radius: 50%;
-  background: radial-gradient(circle at 38% 30%, rgba(255, 236, 200, .22), rgba(30, 22, 52, .52) 62%, rgba(20, 15, 38, .66));
-  border: 1px solid rgba(255, 232, 190, .45);
-  box-shadow: 0 18px 60px rgba(0, 0, 0, .45), inset 0 0 40px rgba(255, 220, 160, .12);
-  backdrop-filter: blur(9px) saturate(1.15);
-  -webkit-backdrop-filter: blur(9px) saturate(1.15);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 9%;
+  border-radius: 22px;
+  background: linear-gradient(180deg, rgba(255, 252, 243, .97), rgba(255, 241, 216, .95));
+  border: 2px solid rgba(208, 156, 92, .8);
+  box-shadow:
+    0 10px 24px rgba(120, 80, 40, .28),
+    inset 0 2px 0 rgba(255, 255, 255, .9),
+    inset 0 -3px 0 rgba(208, 156, 92, .16);
+  padding: 15px 15px 13px;
   z-index: 4;
   transition: opacity .28s ease, transform .28s ease;
 }
@@ -219,48 +219,49 @@ button { font-family: inherit; }
 .cove-card-inner {
   width: 100%;
   text-align: center;
-  color: var(--cove-text);
+  color: #6b4526;
 }
 
 .cove-card-title {
-  font-size: clamp(14px, 4.2vw, 19px);
-  font-weight: 600;
-  letter-spacing: .14em;
-  margin-bottom: 10px;
-  color: #fff5e4;
-  text-shadow: 0 2px 10px rgba(0, 0, 0, .5);
+  font-size: clamp(14px, 4.1vw, 18px);
+  font-weight: 700;
+  letter-spacing: .12em;
+  margin-bottom: 8px;
+  color: #8a5a2b;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, .9);
 }
 
 .cove-card-input {
   width: 100%;
-  padding: 9px 14px;
+  padding: 8px 14px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 232, 190, .5);
-  background: rgba(12, 9, 24, .5);
-  color: var(--cove-text);
+  border: 2px solid rgba(208, 156, 92, .55);
+  background: rgba(255, 255, 255, .95);
+  color: #6b4526;
   /* ⚠️ 下限抬到 16px —— 同样是 iOS 聚焦自动放大 (见下面 .cove-ask-box input 的说明) */
   font-size: clamp(16px, 3.8vw, 18px);
   text-align: center;
   outline: none;
   transition: border-color .2s, box-shadow .2s;
 }
-.cove-card-input::placeholder { color: rgba(255, 235, 205, .5); }
+.cove-card-input::placeholder { color: rgba(150, 110, 70, .45); }
 .cove-card-input:focus {
-  border-color: var(--cove-gold);
-  box-shadow: 0 0 0 3px rgba(255, 212, 138, .2);
+  border-color: #f0a54a;
+  box-shadow: 0 0 0 3px rgba(240, 165, 74, .22);
 }
 
 .cove-card-go {
-  margin-top: 10px;
-  padding: 8px 26px;
+  margin-top: 9px;
+  padding: 8px 28px;
   border: 0;
   border-radius: 999px;
   font-size: clamp(13px, 3.8vw, 16px);
   font-weight: 700;
   letter-spacing: .12em;
-  color: #35240c;
-  background: linear-gradient(135deg, #ffe2a8, var(--cove-gold-deep));
-  box-shadow: 0 6px 18px rgba(232, 168, 76, .35);
+  color: #fff;
+  /* 底下压一道实色边 → 像贴纸 / 橡皮泥那种厚度, 点下去有回弹感 */
+  background: linear-gradient(180deg, #ffbb63, #f2913b);
+  box-shadow: 0 4px 0 rgba(198, 118, 48, .45), 0 8px 16px rgba(232, 150, 60, .32);
   cursor: pointer;
 }
 .cove-card-go:active { transform: scale(.96); }
@@ -396,9 +397,9 @@ button { font-family: inherit; }
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 12px;
+  margin-top: 10px;
   font-size: 12px;
-  color: rgba(255, 240, 214, .82);
+  color: #8a5a2b;
 }
 .cove-who-label { white-space: nowrap; }
 .cove-who-select {
@@ -406,9 +407,9 @@ button { font-family: inherit; }
   min-width: 0;
   padding: 7px 9px;
   border-radius: 10px;
-  border: 1px solid var(--cove-line);
-  background: rgba(14, 10, 26, .55);
-  color: var(--cove-text);
+  border: 2px solid rgba(208, 156, 92, .5);
+  background: rgba(255, 255, 255, .95);
+  color: #6b4526;
   font-size: 12.5px;
   font-family: inherit;
   -webkit-appearance: none;
