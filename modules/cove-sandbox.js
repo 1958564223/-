@@ -402,6 +402,11 @@
   // ================================================================ 街景 · 渲染
 
   function renderPhoto() {
+    // 全景模式: 画面画在 canvas 上, <img> 保持空白 (否则会把球面盖住)
+    if (window.CovePanoStreet && window.CovePanoStreet.isPanoMode()) {
+      window.CovePanoStreet.syncLabel();
+      return;
+    }
     const img = D.photo;
     if (!img) return;
     const photo = S.current;
@@ -831,6 +836,10 @@
   }
 
   function updateRouteStatus() {
+    if (window.CovePanoStreet && window.CovePanoStreet.isPanoMode()) {
+      window.CovePanoStreet.writeStatus();
+      return;
+    }
     const r = S.route;
     const total = r.frames.length;
     const head = compassText(S.viewHeading);
@@ -852,6 +861,10 @@
       const hits = res.results || [];
       if (!hits.length) { setDeckStatus('没找到「' + q + '」，换个说法试试。', true); return; }
 
+      // 【先试 Mapillary 真 360】成功就整条走新引擎（球面转头 + 沿站走）；
+      // 这个地点没有全景 → 返回 false, 继续下面的老 KartaView 流程。
+      if (window.CovePanoStreet && await window.CovePanoStreet.search(hits, q)) return;
+
       // ⚠️ 地理编码只回一条的时候, 落点稍微偏一点就变成「这地方没图」。
       //   后端现在给 6 个候选, 挨个试, 哪个点有数据就用哪个。
       const probes = hits.slice(0, 5)
@@ -869,7 +882,9 @@
 
       // 所有候选中心点都没数据 → 对第一个候选做偏移扫描
       if (!best) {
-        const extra = await fetchNearby(probes[0].p.lat, probes[0].p.lng);
+        // ⚠️ probes 的元素是 { h, lat, lng } —— 这里以前写成 probes[0].p.lat,
+        //    p 根本不存在, 于是"这地方没街景"会变成一句 TypeError 糊在用户脸上。
+        const extra = await fetchNearby(probes[0].lat, probes[0].lng);
         if (extra.length) best = { p: probes[0], photos: extra };
       }
       if (!best) {
@@ -990,6 +1005,10 @@
    * 找不到再换到【别的街】—— 相当于你转过身, 看到的是对面那条路。
    */
   function setHeading(deg) {
+    if (window.CovePanoStreet && window.CovePanoStreet.isPanoMode()) {
+      window.CovePanoStreet.handleHeading(deg);
+      return;
+    }
     S.viewHeading = normDeg(deg);
     const r = S.route;
 
@@ -1060,6 +1079,9 @@
    * 走到一段的末尾 → 看看能不能接上附近另一条街; 都不能 → 才算真的到头了。
    */
   async function stepForward() {
+    if (window.CovePanoStreet && window.CovePanoStreet.isPanoMode()) {
+      return window.CovePanoStreet.stepForward();
+    }
     const r = S.route;
     if (!r.seqId || !r.frames.length) { setStreetStatus('先搜个地方。', true); return false; }
     const entry = routeEntry(r.seqId);
@@ -1271,25 +1293,33 @@
     setLogCollapsed(false);
     pushLog('user', q);
 
+    const panoMode = !!(window.CovePanoStreet && window.CovePanoStreet.isPanoMode());
     const frozen = {
       photoId: S.current.id,
       heading: S.viewHeading,
-      pitch: 0,
+      pitch: panoMode ? window.CovePanoStreet.getPitch() : 0,
       lat: num(S.current.lat) ?? (S.anchor ? S.anchor.lat : 0),
       lng: num(S.current.lng) ?? (S.anchor ? S.anchor.lng : 0),
       placeName: S.place ? (S.place.display || S.place.name) : '未知地点'
     };
-    const rect = currentCropRect();
+    // 全景模式没有"原图 + cover 裁切"这回事 —— canvas 上就是用户眼睛看到的全部
+    const rect = panoMode ? null : currentCropRect();
 
     setStreetStatus('正在把眼前这张画面交给 AI……');
+    let dataUrl = null;
     try {
       // 只喂【当前这张照片】自己的档位 —— 邻居照片的构图不一样, 喂错就成了「看错图」
-      const candidates = imageVariants(S.current).filter((u) => !variantFailed(S.current, u));
+      const candidates = panoMode
+        ? []
+        : imageVariants(S.current).filter((u) => !variantFailed(S.current, u));
 
       // 停稳之后已经预取过 → 直接用, 不用再等一趟网络
       const pid = String(S.current.id);
-      let dataUrl = null;
-      if (S.prefetched && String(S.prefetched.photoId) === pid) {
+      if (panoMode) {
+        // 直接从 WebGL 画布抓当前视角 (跟用户眼睛里的一模一样, 不会多也不会少)
+        try { dataUrl = await window.CovePanoStreet.captureForAsk(1280); } catch (e) { dataUrl = ''; }
+        if (!dataUrl) throw new Error('这一帧画面没抓到，拖一下再看');
+      } else if (S.prefetched && String(S.prefetched.photoId) === pid) {
         dataUrl = S.prefetched.dataUrl;
         S.prefetched = null;
       } else if (S.prefetchJob && S.prefetchJob.photoId === pid) {
@@ -1297,7 +1327,7 @@
         try { dataUrl = await S.prefetchJob.promise; } catch (e) { dataUrl = null; }
         S.prefetchJob = null;
       }
-      if (!dataUrl) {
+      if (!panoMode && !dataUrl) {
         if (!candidates.length) throw new Error('这张照片的源图暂时取不到');
         // 现抓。KartaView 的图 CDN 时不时 500/超时 → 失败再来一次
         for (let attempt = 0; attempt < 2 && !dataUrl; attempt++) {
@@ -1433,18 +1463,21 @@
 
   function toggleFavorite() {
     if (!S.current || !S.place) { setStreetStatus('先找到地方再收藏。', true); return; }
-    const item = {
-      name: S.place.display || S.place.name,
-      lat: S.anchor.lat,
-      lng: S.anchor.lng,
-      heading: Math.round(S.viewHeading),
-      photoId: S.current.id,
-      // 存上序列 id + 帧序号 + 它来自第几页 —— 回来的时候能直接回到【同一条街】的同一张
-      seqId: S.route.seqId,
-      seqIndex: num(S.current.sequenceIndex),
-      seqPage: (routeEntry(S.route.seqId).pageOf || {})[String(S.current.id)] || null,
-      ts: Date.now()
-    };
+    // 全景收藏结构不一样 (全景图没有 sequence_id, 只能靠坐标 + 站 id 回来)
+    const item = (window.CovePanoStreet && window.CovePanoStreet.enabled())
+      ? window.CovePanoStreet.favoriteItem()
+      : {
+        name: S.place.display || S.place.name,
+        lat: S.anchor.lat,
+        lng: S.anchor.lng,
+        heading: Math.round(S.viewHeading),
+        photoId: S.current.id,
+        // 存上序列 id + 帧序号 + 它来自第几页 —— 回来的时候能直接回到【同一条街】的同一张
+        seqId: S.route.seqId,
+        seqIndex: num(S.current.sequenceIndex),
+        seqPage: (routeEntry(S.route.seqId).pageOf || {})[String(S.current.id)] || null,
+        ts: Date.now()
+      };
     const idx = S.favorites.findIndex((f) => f.photoId === item.photoId);
     if (idx >= 0) {
       S.favorites.splice(idx, 1);
@@ -1493,6 +1526,10 @@
 
   async function restoreFavorite(f) {
     closePanel('cove-favs');
+    // 全景收藏: 新引擎自己会先探网再改 S；失败返 false → 让下面的老流程接住
+    if (f.pano && window.CovePanoStreet && await window.CovePanoStreet.restore(f)) return;
+    // 老收藏(非全景) → 得先把全景模式关掉, 否则 renderPhoto() 会一直短路
+    if (!f.pano && window.CovePanoStreet) window.CovePanoStreet.deactivate();
     S.place = { name: f.name, display: f.name, brief: String(f.name || '').split(' · ')[0] || f.name, country: '', lat: f.lat, lng: f.lng };
     S.anchor = { lat: f.lat, lng: f.lng };
     S.viewHeading = normDeg(f.heading || 0);
@@ -1885,6 +1922,7 @@
     D.deck.classList.remove('is-active');
     D.street.classList.add('is-active');
     layoutSprites();
+    if (window.CovePanoStreet) window.CovePanoStreet.enter();
   }
 
   function enterDeck() {
@@ -1894,6 +1932,7 @@
     D.deck.classList.add('is-active');
     layoutDeck();
     layoutSprites();   // 把两个小人搬回码头画框里
+    if (window.CovePanoStreet) window.CovePanoStreet.leave();
   }
 
   // ================================================================ 宿主通信
@@ -1991,6 +2030,7 @@
     D.boat = $('cove-boat');
     D.photo = $('cove-photo');
     D.photoWrap = $('cove-photo-wrap');
+    D.pano = $('cove-pano');
     D.sprite = $('cove-sprite');
     D.spriteImg = $('cove-sprite-img');
     D.spriteAi = $('cove-sprite-ai');
@@ -2137,20 +2177,29 @@
     // 拖动转头
     let dragging = false;
     let lastX = 0;
+    let lastY = 0;
     let moved = 0;
     const wrap = D.photoWrap;
     wrap.addEventListener('pointerdown', (e) => {
       dragging = true;
       moved = 0;
       lastX = e.clientX;
+      lastY = e.clientY;
       try { wrap.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
       showCompass(true);
     });
     wrap.addEventListener('pointermove', (e) => {
       if (!dragging) return;
       const dx = e.clientX - lastX;
+      const dy = e.clientY - lastY;
       lastX = e.clientX;
-      moved += Math.abs(dx);
+      lastY = e.clientY;
+      moved += Math.abs(dx) + Math.abs(dy);
+      // 【全景】球面转头: 横向转罗盘 + 纵向抬头低头, 手感交给引擎 (跟拖动方向是反向的)
+      if (window.CovePanoStreet && window.CovePanoStreet.isPanoMode()) {
+        window.CovePanoStreet.dragBy(dx, dy);
+        return;
+      }
       // 往右拖 = 视线往右转
       setHeading(S.viewHeading + dx * 0.32);
     });
@@ -2243,6 +2292,23 @@
 
   function boot() {
     cacheDom();
+    // Mapillary 全景引擎: 把父级的状态和回调注进去, 之后各处再短路过去
+    if (window.CovePanoStreet) {
+      window.CovePanoStreet.init({
+        S: S, D: D,
+        setStreetStatus: setStreetStatus,
+        setDeckStatus: setDeckStatus,
+        showCard: showCard,
+        enterStreet: enterStreet,
+        enterDeck: enterDeck,
+        normDeg: normDeg,
+        compassText: compassText,
+        distanceMeters: distanceMeters,
+        showCompass: showCompass,
+        shortPlaceName: shortPlaceName,
+        updateSpriteDir: updateSpriteDir
+      });
+    }
     loadFavorites();
     bindDeck();
     bindStreet();

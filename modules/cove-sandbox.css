@@ -357,6 +357,19 @@ button { font-family: inherit; }
 }
 .cove-photo.is-on { opacity: 1; }
 
+/* Mapillary 360 全景画布 —— 铺满整屏, 事件交给父级 wrap 收（跟 img 一样 pointer-events:none） */
+.cove-pano {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  border: 0;
+  pointer-events: none;
+  background: #05060a;
+}
+.cove-pano[hidden] { display: none; }
+
 /* 底部压暗, 让控件和文字读得清 */
 .cove-photo-mask {
   position: absolute;
