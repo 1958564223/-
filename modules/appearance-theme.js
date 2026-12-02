@@ -317,7 +317,15 @@
 
 
     const dict = state.globalSettings.appIcons || {};
-    const allKeys = Object.keys(dict);
+    // 🔴 2026-12-02: 以前 allKeys 只取 Object.keys(dict) —— 也就是【已经传过图的】才有格子。
+    //   新加的 App（「旅行社」）从没传过图, 键不存在 → 外观设置里永远看不到它的上传槽位
+    //   (用户: 「旅行社在外观设置里没有图标上传槽位，给它搞一个」)。
+    //   → 把页面上真实存在的 icon-img-* 一起算进来(跟 applyAppIcons 用同一个选择器),
+    //     这样每个桌面图标都有一个能传图的格子; 也从 DOM 取, 不会有"映射表里有但页面上没这个图标"的死格子。
+    const domIconIds = Array.from(document.querySelectorAll('[id^="icon-img-"]'))
+      .map((el) => String((el && el.id) || '').replace(/^icon-img-/, ''))
+      .filter(Boolean);
+    const allKeys = Array.from(new Set([...domIconIds, ...Object.keys(dict)]));
     const MAX_PER_GRID = 30;
     const MAX_TOTAL_BYTES = 8 * 1024 * 1024;
     const visible = [];
@@ -327,8 +335,11 @@
     for (const iconId of allKeys) {
       const url = dict[iconId];
       if (url) totalAllBytes += url.length;
-      // 【2026-07-04 修复】url 是 undefined 也要进 visible（新加的图标槽位要让用户能传图）
-      if (rendered < MAX_PER_GRID && url !== undefined && totalBytes + (url ? url.length : 0) <= MAX_TOTAL_BYTES) {
+      // ⚠️ 2026-12-02: 原来这里是 `url !== undefined` —— 新加的图标(旅行社)在 dict 里
+      //   根本没这个键, 取出来就是 undefined, 被这一句直接过滤掉;
+      //   上面注释写着"url 是 undefined 也要进 visible", 代码却是反的。
+      //   现在只按"格子数上限 / 总字节"筛, 没传过图也给一个空格子, 用户才能传。
+      if (rendered < MAX_PER_GRID && totalBytes + (url ? url.length : 0) <= MAX_TOTAL_BYTES) {
         visible.push([iconId, url]);
         rendered++;
         totalBytes += url ? url.length : 0;

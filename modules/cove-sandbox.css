@@ -309,52 +309,49 @@ button { font-family: inherit; }
 
 /* 离开沙盒 */
 /* 离开沙盒
-   2026-12-02: 「离开设置按钮能不能放到标题下面去」「设置图标还是歪的，用SVG画两个」
-   → 从右上角挪到标题正下方的居中一排: 设置(left of center) + 离开(right of center)
-     用 right/left: calc(50% ± 5px) 把两个按钮拼成一排, 不用 transform
-     (transform 会跟 :active 的 scale 打架)
-   ⚠️ top 用 27.5%: 那块木牌到 26% 结束, 再往下就是干净的天空 */
+   2026-12-02 用户:「那两个按钮放在那个位置还是太突兀了，干脆换到右下方不起眼的位置去」
+   → 改成右下角竖着叠的两个小圆钮 (34px, 半透奶油白), 只留图标、不带文字。
+     竖着叠是为了避开那只桌宠: 桌宠的底边在 bottom:92px, 这个叠放的最上面一格到 86px 就结束。 */
 .cove-exit {
   position: absolute;
-  left: calc(50% + 5px);
-  top: 27.5%;
+  right: 10px;
+  bottom: calc(12px + var(--cove-safe-bottom));
   z-index: 8;
-  height: 40px;
-  padding: 0 15px 0 13px;
+  width: 34px;
+  height: 34px;
+  padding: 0;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
   border-radius: 999px;
-  border: 2px solid rgba(150, 105, 58, .55);
-  background: rgba(255, 252, 243, .92);
-  box-shadow: 0 4px 12px rgba(90, 60, 30, .18);
+  border: 1.5px solid rgba(150, 105, 58, .45);
+  background: rgba(255, 252, 243, .8);
+  box-shadow: 0 3px 8px rgba(90, 60, 30, .16);
   color: #7a5028;
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: .06em;
+  opacity: .85;
   cursor: pointer;
 }
 .cove-exit svg { flex: 0 0 auto; }
 .cove-exit:active { transform: scale(.94); }
 
-/* 码头的设置入口 (上传小人包)
-   跟"离开"拼成标题下面的一排: 它占中心线左边, right: calc(50% + 5px) */
+/* 码头的设置入口 (上传小人包) —— 跟"离开"竖着叠在右下角, 它在上面那格 */
 .cove-deck-gear {
   position: absolute;
-  right: calc(50% + 5px);
-  top: 27.5%;
+  right: 10px;
+  bottom: calc(52px + var(--cove-safe-bottom));
   z-index: 8;
-  width: 40px;
-  height: 40px;
+  width: 34px;
+  height: 34px;
+  padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border-radius: 999px;
-  border: 2px solid rgba(150, 105, 58, .55);
-  background: rgba(255, 252, 243, .92);
-  box-shadow: 0 4px 12px rgba(90, 60, 30, .18);
+  border: 1.5px solid rgba(150, 105, 58, .45);
+  background: rgba(255, 252, 243, .8);
+  box-shadow: 0 3px 8px rgba(90, 60, 30, .16);
   color: #7a5028;
-  font-size: 18px;
+  opacity: .85;
   line-height: 1;
   cursor: pointer;
 }
