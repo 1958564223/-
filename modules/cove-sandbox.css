@@ -51,28 +51,26 @@ button { font-family: inherit; }
 /* ============================ 码头 ============================ */
 
 .cove-deck {
-  background: #0e0b18;
+  /* 2026-12-02 用户:「背景怎么没铺满屏幕，上面还有蓝条」
+     背景图 1024x1792 (0.571) 比手机屏幕 (约 0.46) 矮一截, 画框按原比例只能铺到 764 高,
+     多出来的那 168px 原来是【旧图虚化+压暗】的黑蓝色, 就是那道蓝条。
+     → 画框改成【贴底】(见 .cove-deck-frame), 多出来的空间全在顶部, 用图顶那条天空色补上;
+       图最上面一行是 #5dc8fe / #60cafe, 这里从略深一点的蓝渐变上去, 过渡看不出来。
+       这样等于"天空接着往上延伸", 既没有黑边也没有拉伸变形。 */
+  /* ⚠️ 这里必须是【纯色】, 不能写渐变: 画框贴底之后, 上面那条天空带的高度随屏幕变,
+     渐变按整个 section 的高度算 → 画框顶边那一线的颜色对不上, 会露出一道横线。
+     图最上面一行实测是 #5dc8fe / #60cafe, 取 #5ec9fd 正好接得上。 */
+  background: #5ec9fd;
 }
 
-/* 画框上下露出来的黑边, 用同一张图虚化铺满 */
-.cove-deck::before {
-  content: '';
-  position: absolute;
-  inset: -8%;
-  background: url('../assets/cove-walk/art/deck.png') center / cover no-repeat;
-  filter: blur(30px) brightness(.5) saturate(1.15);
-  transform: scale(1.06);
-  pointer-events: none;
-}
-
+/* 画框: 贴底铺满宽度。上面多出来的那截用 .cove-deck 的天空色接上。
+   ⚠️ 不再有虚化底图 (原来那个 ::before 是旧图的压暗版, 就是那道蓝条)。 */
 .cove-deck-frame {
   position: absolute;
   left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
+  bottom: 0;
+  transform: translateX(-50%);
   overflow: hidden;
-  box-shadow: 0 24px 80px rgba(0, 0, 0, .6);
-  border-radius: 2px;
 }
 
 .cove-deck-img {
@@ -130,25 +128,23 @@ button { font-family: inherit; }
 .cove-hotspot:focus-visible .cove-hotspot-label { opacity: 1; }
 
 /* 云朵 (收藏入口)
-   2026-12-02 换了新背景 (deck-river.png, 明亮的卡通河谷)。
-   新图上方被那块 TRAVEL AGENCY 木牌占掉了 3%~26%, 中间是目的地卡片 (直径 37% 的大圆,
-   圆心 50%/44%) —— 卡片 z-index 是 4, 会盖住这两个装饰, 所以它们必须落在【圆外面】。
-   圆的空角只有左上一个三角区, 云朵按这个三角收小到 18% 宽, 右下角刚好切在圆外。 */
+   2026-12-02 用户:「气球云朵就可以放在自然一点的位置上」——
+   之前为了躲开那张大圆卡片被挤成左右护法。现在卡片降到 50%, 上面整条蓝天空出来了,
+   云朵就回到"左上那片云里"该在的地方 (x 5~24%)。 */
 .cove-hotspot-cloud {
-  left: .5%;
-  top: 26.5%;
+  left: 5%;
+  top: 25.5%;
   width: 19%;
   height: 7.1%;
   animation: cove-float 7s ease-in-out infinite;
 }
 /* 手机上没有 hover, 收藏入口的提示常亮 */
 .cove-hotspot-cloud .cove-hotspot-label { opacity: .88; }
-/* 热气球 (语音开关)
-   放在右上那片空角 (x 82~98%), 同样整块切在卡片圆外面;
-   盒子按素材比例 (balloon.png 0.728:1) 收紧, 不再是一大块空气。 */
+/* 热气球 (语音开关) —— 同样回到右边的蓝天里 (x 71~88%), 不再贴着屏幕边。
+   底边 37.2% 刚好在卡片顶边 (37.35%) 之上, 不重叠。 */
 .cove-hotspot-balloon {
-  left: 80%;
-  top: 26%;
+  left: 71%;
+  top: 24%;
   width: 17%;
   height: 13.2%;
   animation: cove-float 9s ease-in-out infinite reverse;
@@ -196,7 +192,7 @@ button { font-family: inherit; }
 .cove-card {
   position: absolute;
   left: 50%;
-  top: 38%;
+  top: 50%;
   width: 56%;
   transform: translate(-50%, -50%);
   border-radius: 22px;
@@ -273,9 +269,11 @@ button { font-family: inherit; }
   bottom: calc(16px + var(--cove-safe-bottom));
   transform: translateX(-50%);
   font-size: 12px;
-  color: rgba(255, 240, 214, .66);
-  background: rgba(14, 10, 26, .42);
-  border: 1px solid rgba(255, 232, 190, .18);
+  /* 2026-12-02: 跟卡片/离开键统一成奶油色小牌 —— 深色补丁压在明亮草地上太跳 */
+  color: #7a5028;
+  background: rgba(255, 252, 243, .92);
+  border: 2px solid rgba(150, 105, 58, .45);
+  box-shadow: 0 4px 12px rgba(90, 60, 30, .16);
   padding: 5px 14px;
   border-radius: 999px;
   white-space: nowrap;
@@ -294,31 +292,37 @@ button { font-family: inherit; }
   border-radius: 999px;
   font-size: 13px;
   text-align: center;
-  background: rgba(14, 10, 26, .66);
-  border: 1px solid var(--cove-line);
-  color: var(--cove-text);
+  background: rgba(255, 252, 243, .95);
+  border: 2px solid rgba(150, 105, 58, .5);
+  box-shadow: 0 4px 12px rgba(90, 60, 30, .16);
+  color: #7a5028;
   opacity: 0;
   transition: opacity .25s ease;
   pointer-events: none;
   z-index: 6;
 }
 .cove-deck-status.is-on { opacity: 1; }
-.cove-deck-status.is-error { border-color: rgba(255, 140, 140, .6); color: #ffd0d0; }
+.cove-deck-status.is-error { border-color: rgba(200, 90, 60, .7); color: #a53a1e; }
 
 /* 离开沙盒 */
+/* 离开沙盒
+   2026-12-02: 用户「上面的离开键和设置键也装修一下啊，别放太高了免得手机PWA上点不到被时间栏遮挡」
+   → 深色胶囊换成就着背景的奶油白 (跟卡片/热点标签同一套), 从 12px 压到 20px 起,
+     高度抬到 34px, 指头好点 */
 .cove-exit {
   position: absolute;
   right: 12px;
-  top: calc(12px + var(--cove-safe-top));
+  top: calc(20px + var(--cove-safe-top));
   z-index: 8;
-  padding: 6px 14px;
+  min-height: 34px;
+  padding: 6px 16px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 232, 190, .34);
-  background: rgba(14, 10, 26, .5);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  color: rgba(255, 240, 214, .88);
-  font-size: 12px;
+  border: 2px solid rgba(150, 105, 58, .55);
+  background: rgba(255, 252, 243, .92);
+  box-shadow: 0 4px 12px rgba(90, 60, 30, .18);
+  color: #7a5028;
+  font-size: 13px;
+  font-weight: 600;
   letter-spacing: .08em;
   cursor: pointer;
 }
@@ -327,18 +331,17 @@ button { font-family: inherit; }
 /* 码头页的设置入口 (上传小人包) */
 .cove-deck-gear {
   position: absolute;
-  right: 80px;
-  top: calc(12px + var(--cove-safe-top));
+  right: 78px;
+  top: calc(20px + var(--cove-safe-top));
   z-index: 8;
-  width: 34px;
-  height: 34px;
+  width: 38px;
+  height: 38px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 232, 190, .34);
-  background: rgba(14, 10, 26, .5);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  color: rgba(255, 240, 214, .88);
-  font-size: 16px;
+  border: 2px solid rgba(150, 105, 58, .55);
+  background: rgba(255, 252, 243, .92);
+  box-shadow: 0 4px 12px rgba(90, 60, 30, .18);
+  color: #7a5028;
+  font-size: 18px;
   line-height: 1;
   cursor: pointer;
 }
