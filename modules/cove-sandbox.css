@@ -126,22 +126,28 @@ button { font-family: inherit; }
 .cove-hotspot:hover .cove-hotspot-label,
 .cove-hotspot:focus-visible .cove-hotspot-label { opacity: 1; }
 
-/* 云朵 (收藏入口) —— 放在左上角那片干净的蓝天里, 别跟画里那朵积云叠在一起 */
+/* 云朵 (收藏入口)
+   2026-12-02 换了新背景 (deck-river.png, 明亮的卡通河谷)。
+   新图上方被那块 TRAVEL AGENCY 木牌占掉了 3%~26%, 中间是目的地卡片 (直径 37% 的大圆,
+   圆心 50%/44%) —— 卡片 z-index 是 4, 会盖住这两个装饰, 所以它们必须落在【圆外面】。
+   圆的空角只有左上一个三角区, 云朵按这个三角收小到 18% 宽, 右下角刚好切在圆外。 */
 .cove-hotspot-cloud {
-  left: 3%;
-  top: 4%;
-  width: 29%;
-  height: 16%;
+  left: .5%;
+  top: 27%;
+  width: 18%;
+  height: 6.8%;
   animation: cove-float 7s ease-in-out infinite;
 }
 /* 手机上没有 hover, 收藏入口的提示常亮 */
 .cove-hotspot-cloud .cove-hotspot-label { opacity: .88; }
-/* 热气球 (语音开关) */
+/* 热气球 (语音开关)
+   放在右上那片空角 (x 82~98%), 同样整块切在卡片圆外面;
+   盒子按素材比例 (balloon.png 0.728:1) 收紧, 不再是一大块空气。 */
 .cove-hotspot-balloon {
-  left: 72%;
-  top: 12%;
-  width: 17%;
-  height: 24%;
+  left: 82%;
+  top: 26.5%;
+  width: 16%;
+  height: 12.3%;
   animation: cove-float 9s ease-in-out infinite reverse;
 }
 /* 语音开着: 轮廓泛金光 */
@@ -152,12 +158,16 @@ button { font-family: inherit; }
     drop-shadow(0 8px 18px rgba(0, 0, 0, .45));
   animation: cove-float 9s ease-in-out infinite reverse, cove-glow 1.8s ease-in-out infinite;
 }
-/* 小船 (重新展开卡片) */
+/* 小船 (重新展开卡片)
+   新图里河面从 60% 往下越铺越宽, 80% 以下是开阔水面 → 船放在右下那片水上。
+   (左下给了两个人站, 所以船改右边, 构图才不挤在一起。)
+   盒子高度取 6.4% (比素材比例略高) 是留一点点击余量; 宽度 22% 对齐 boat.png 的 2.6:1,
+   不会再出现"图在上面、下面一大块空按钮"。 */
 .cove-hotspot-boat {
-  left: 7%;
-  top: 61%;
-  width: 28%;
-  height: 11%;
+  left: 60%;
+  top: 82%;
+  width: 22%;
+  height: 6.4%;
   animation: cove-bob 6s ease-in-out infinite;
 }
 

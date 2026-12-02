@@ -436,10 +436,13 @@
     you: { xPct: 50, feetPct: 0.86, height: 0.20 },
     ai: { xPct: 30, feetPct: 0.845, height: 0.183 }
   };
-  // 码头页: 两个人站在木栈道上等出发
+  // 码头页: 两个人站在岸边等出发
+  // ⚠️ 2026-12-02 换背景 (deck-river.png) 时改过: 旧图底部是木栈道, 两个人站中间 (43%/56%) 正好;
+  //   新图底部正中是【河面】, 草只长在左下 / 右下两块岸上 —— 站原来的位置就是站在水里。
+  //   现在挪到左边那块草岸 (15%/24%), 船挪到右边水面, 构图也就不挤了。
   const DECK_LAYOUT = {
-    you: { xPct: 43, feetPct: 0.925, height: 0.105 },
-    ai: { xPct: 56, feetPct: 0.915, height: 0.10 }
+    you: { xPct: 15, feetPct: 0.965, height: 0.105 },
+    ai: { xPct: 24.5, feetPct: 0.958, height: 0.10 }
   };
 
   function renderSprite(slot) {

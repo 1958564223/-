@@ -2035,6 +2035,14 @@
 //   · modules/cove-sandbox.js    —— 点摸摸/喂食/陪玩时抓当前一帧一起递上去
 //   · index.html 的 ?v= 已 bump: pet-nest.js 0.0.39→0.0.40、pet-speech.js 0.0.6→0.0.7、
 //     cove-walk-host.js 0.1.5→0.1.7 (前两笔桌宠接入也漏了 bump, 一并补上)
+//
+//   同批还换了旅行社首页背景 (2026-12-02, 用户提供的新图):
+//   · 新增 assets/cove-walk/art/deck-river.png (1024x1792, 142KB), 旧的 deck.png 留着不删
+//   · cove-sandbox/index.html 的 ?v= 0.1.6→0.1.7 (CSS/JS + iframe src 一起)
+//   · 云朵/热气球/小船按新图重排 (必须落在目的地卡片那个大圆【外面】, 卡片 z-index 是 4
+//     会盖住它们); 两个人从小人原来站的 92.5% 挪到左下草岸 —— 新图正中是河面, 不改就站在水里
+//   ⚠️ CACHE_VERSION 不用再 bump 一次: 这一批一起发, 147 有没有都无所谓,
+//      关键是跟手机上现在那份 (v0.2.145.0) 不同 —— 一样会触发重装。
 const CACHE_VERSION = 'v0.2.146.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
@@ -2161,6 +2169,9 @@ const URLS_TO_CACHE = [
   './modules/cove-walk-host.css',
   // 美术素材: 出发页四张 + 小人 16 帧 (idle 4 + walk 12)
   './assets/cove-walk/art/deck.png',
+  // v0.2.146.0 之后 (2026-12-02): 旅行社首页背景换成卡通河谷那张 (用户提供),
+  //   旧 deck.png 留着不删 (万一要回退)。
+  './assets/cove-walk/art/deck-river.png',
   './assets/cove-walk/art/cloud.png',
   './assets/cove-walk/art/boat.png',
   './assets/cove-walk/art/balloon.png',
