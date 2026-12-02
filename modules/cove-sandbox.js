@@ -296,19 +296,20 @@
 
   // ================================================================ 码头页
 
-  const DECK_W = 941;
-  const DECK_H = 1672;
-
+  // ⚠️ 2026-12-02: 画框不再按固定比例缩放了 —— 改成【铺满整屏 + 背景图 cover 裁两侧】。
+  //   原因(用户): 「本来我背景图画的时候，标题在最上面的，现在挪中间了」
+  //   背景图 1024x1792 (0.571) 比手机屏幕 (~0.46) 宽, 按原比例只能铺到 693 高,
+  //   剩下的 151px 只能靠一条天空/草地补 —— 补在顶上就把标题压到中间, 补在底下就多一条绿边。
+  //   铺满 + 裁两侧是唯一"标题在最上面、又没边"的做法。尺寸完全交给 CSS (inset: 0)。
+  //   ⚠️ 竖向是 1:1 的 (cover 按高度缩放), 所以所有百分比坐标的【y 不用改, x 要按裁切换算】。
   function layoutDeck() {
     const frame = D.deckFrame;
     if (!frame) return;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const scale = Math.min(vw / DECK_W, vh / DECK_H);
-    const w = Math.round(DECK_W * scale);
-    const h = Math.round(DECK_H * scale);
-    frame.style.width = w + 'px';
-    frame.style.height = h + 'px';
+    // 尺寸由 CSS 的 inset:0 决定; 这里只兜底防止某些 WebView 的 100% 解析异常
+    if (!frame.clientWidth || !frame.clientHeight) {
+      frame.style.width = '100%';
+      frame.style.height = '100%';
+    }
   }
 
   function showCard(open) {
@@ -439,10 +440,11 @@
   // 码头页: 两个人站在岸边等出发
   // ⚠️ 2026-12-02 换背景 (deck-river.png) 时改过: 旧图底部是木栈道, 两个人站中间 (43%/56%) 正好;
   //   新图底部正中是【河面】, 草只长在左下 / 右下两块岸上 —— 站原来的位置就是站在水里。
-  //   现在挪到左边那块草岸 (15%/24%), 船挪到右边水面, 构图也就不挤了。
+  //   现在挪到左边那块草岸。x 值按"背景图 cover 裁掉两侧 9.56%"换算过:
+  //   图上 x%=15 / 24.5% → 屏幕上 (x-9.56)/0.8088 = 6.7% / 18.5%。y 不用换 (竖向 1:1)。
   const DECK_LAYOUT = {
-    you: { xPct: 15, feetPct: 0.965, height: 0.105 },
-    ai: { xPct: 24.5, feetPct: 0.958, height: 0.10 }
+    you: { xPct: 6.7, feetPct: 0.965, height: 0.105 },
+    ai: { xPct: 18.5, feetPct: 0.958, height: 0.10 }
   };
 
   function renderSprite(slot) {

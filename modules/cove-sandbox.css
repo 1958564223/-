@@ -63,13 +63,14 @@ button { font-family: inherit; }
   background: #5ec9fd;
 }
 
-/* 画框: 贴底铺满宽度。上面多出来的那截用 .cove-deck 的天空色接上。
-   ⚠️ 不再有虚化底图 (原来那个 ::before 是旧图的压暗版, 就是那道蓝条)。 */
+/* 画框: 铺满整屏。
+   2026-12-02 用户:「本来我背景图画的时候，标题在最上面的，现在挪中间了」
+   之前是贴底 + 顶部补一条天空, 结果标题被压到中间。现在改成画框满屏 + 背景图 cover:
+   图 (0.571) 比手机屏 (~0.46) 宽 → 按高度铺满, 左右各裁约 9.6%, 标题就回到最上面。
+   竖向是 1:1 (cover 按高度缩放), 所以所有百分比坐标的 y 都不用动。 */
 .cove-deck-frame {
   position: absolute;
-  left: 50%;
-  bottom: 0;
-  transform: translateX(-50%);
+  inset: 0;
   overflow: hidden;
 }
 
@@ -78,7 +79,9 @@ button { font-family: inherit; }
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: fill;   /* 画框比例就是原图比例, fill 就是 1:1 */
+  /* 铺满 + 居中裁两侧 (别用 fill: 会把图竖向拉长 24%, 圆形全变椭圆) */
+  object-fit: cover;
+  object-position: center center;
   pointer-events: none;
 }
 
@@ -306,16 +309,21 @@ button { font-family: inherit; }
 
 /* 离开沙盒 */
 /* 离开沙盒
-   2026-12-02: 用户「上面的离开键和设置键也装修一下啊，别放太高了免得手机PWA上点不到被时间栏遮挡」
-   → 深色胶囊换成就着背景的奶油白 (跟卡片/热点标签同一套), 从 12px 压到 20px 起,
-     高度抬到 34px, 指头好点 */
+   2026-12-02: 「离开设置按钮能不能放到标题下面去」「设置图标还是歪的，用SVG画两个」
+   → 从右上角挪到标题正下方的居中一排: 设置(left of center) + 离开(right of center)
+     用 right/left: calc(50% ± 5px) 把两个按钮拼成一排, 不用 transform
+     (transform 会跟 :active 的 scale 打架)
+   ⚠️ top 用 27.5%: 那块木牌到 26% 结束, 再往下就是干净的天空 */
 .cove-exit {
   position: absolute;
-  right: 12px;
-  top: calc(20px + var(--cove-safe-top));
+  left: calc(50% + 5px);
+  top: 27.5%;
   z-index: 8;
-  min-height: 34px;
-  padding: 6px 16px;
+  height: 40px;
+  padding: 0 15px 0 13px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   border-radius: 999px;
   border: 2px solid rgba(150, 105, 58, .55);
   background: rgba(255, 252, 243, .92);
@@ -323,19 +331,24 @@ button { font-family: inherit; }
   color: #7a5028;
   font-size: 13px;
   font-weight: 600;
-  letter-spacing: .08em;
+  letter-spacing: .06em;
   cursor: pointer;
 }
+.cove-exit svg { flex: 0 0 auto; }
 .cove-exit:active { transform: scale(.94); }
 
-/* 码头页的设置入口 (上传小人包) */
+/* 码头的设置入口 (上传小人包)
+   跟"离开"拼成标题下面的一排: 它占中心线左边, right: calc(50% + 5px) */
 .cove-deck-gear {
   position: absolute;
-  right: 78px;
-  top: calc(20px + var(--cove-safe-top));
+  right: calc(50% + 5px);
+  top: 27.5%;
   z-index: 8;
-  width: 38px;
-  height: 38px;
+  width: 40px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border-radius: 999px;
   border: 2px solid rgba(150, 105, 58, .55);
   background: rgba(255, 252, 243, .92);
