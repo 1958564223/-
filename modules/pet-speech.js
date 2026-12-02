@@ -275,6 +275,19 @@
       for (const line of chatLines) L.push(line);
     }
 
+    // ---- 你现在看到的（阅后即焚的一张图）----
+    // 🔴 2026-12-02 新增: 用户问「这个旅行画面能不能也发给宠物的API看呢? 阅后即焚那种」。
+    //   图本身在 callModel 的 user 消息里, 这里只补一句"那是你眼前的样子",
+    //   外加一条【禁令】—— 不写禁令它会掉回图片解说员 ("画面里可以看到…"),
+    //   这是街景那边踩过的坑 (cove-walk-host.js 的 buildCoveMessages 有记录)。
+    if (c.hasImage) {
+      L.push('');
+      L.push('# 你现在看到的');
+      L.push('- 你们在外面走着，下面那张图就是此刻你眼前的样子。');
+      L.push('- 就着它说一句你看见的、或者想说的。');
+      L.push('- 别写成解说词（不要说"画面里可以看到…""地上有…"），那不像你说话。');
+    }
+
     // ---- 这次可以聊的方向（候选菜单！明写可以都不选）----
     L.push('');
     L.push('# 这次可以聊的方向');
@@ -328,7 +341,7 @@
     return { proxyUrl: cfg.proxyUrl, apiKey: cfg.apiKey, model: cfg.model };
   }
 
-  /** 调一次 LLM 拿宠物的话（返回纯文本） */
+  /** 调一次 LLM 拿宠物的话（返回纯文本）。opts.image = 一张 data URL，只用这一次 */
   async function callModel(systemPrompt, opts) {
     const o = opts || {};
     const cfg = await resolveApiConfig();
@@ -336,16 +349,33 @@
       throw new Error('没配 API');
     }
     const url = String(cfg.proxyUrl).replace(/\/+$/, '') + '/chat/completions';
+    const messages = [{ role: 'system', content: systemPrompt }];
+    if (o.image) {
+      // 【阅后即焚】这张图只活在这次请求里:
+      //   不写 DB、不进聊天记录、不落 localStorage —— 函数返回后没人再引用它。
+      //   多模态的两种端点都认这个 content 数组形状
+      //   (谷歌原生那边由 toGeminiRequestData 转成 inline_data)。
+      messages.push({
+        role: 'user',
+        content: [
+          { type: 'text', text: '（这就是你们眼前的样子）' },
+          { type: 'image_url', image_url: { url: String(o.image) } }
+        ]
+      });
+    }
     const payload = {
       model: cfg.model,
-      messages: [{ role: 'system', content: systemPrompt }],
+      messages: messages,
       temperature: typeof o.temperature === 'number' ? o.temperature : 0.95,
       max_tokens: o.maxTokens || 120
     };
     const isGemini = /generativelanguage\.googleapis\.com/.test(String(cfg.proxyUrl));
     let response;
     if (isGemini && typeof window.toGeminiRequestData === 'function') {
-      const g = window.toGeminiRequestData(cfg.model, cfg.apiKey, systemPrompt, payload.messages);
+      // ⚠️ system 已经由第 3 个参数单独传了 —— 带图时把 messages 里的 system 那条剔掉,
+      //    不然系统提示会被发两遍 (没图时保持原样, 不动既有行为)。
+      const forGemini = o.image ? messages.filter((m) => m.role !== 'system') : messages;
+      const g = window.toGeminiRequestData(cfg.model, cfg.apiKey, systemPrompt, forGemini);
       response = await fetch(g.url, g.data);
     } else {
       response = await fetch(url, {
@@ -630,13 +660,17 @@
    * 让这只宠物说一句
    * @param petRow  宠物 DB 行
    * @param event   'feed'|'play'|'comfort'|'hatch'|'stage'|'divine'|'redraw'|'idle'
-   * @param opts    { chat, silent }
+   * @param opts    { chat, silent, image }
+   *   image: 一张 data URL ——【阅后即焚】只活在这次请求里, 不落库、不进聊天记录。
+   *          街景那边点「摸摸」时把眼前这一帧塞进来 (cove-walk-host.js)。
    */
   async function petSpeak(petRow, event, opts) {
     const o = opts || {};
     if (!petRow) return null;
     if (!speechEnabled(petRow)) return null;
     if (speaking) return null;          // 一次只说一句，避免刷屏
+    // 太大的图很多端点会直接 400 → 宁可不带, 也别让宠物变哑巴
+    const image = (o.image && String(o.image).length < 3 * 1024 * 1024) ? String(o.image) : '';
     speaking = true;
     try {
       const chat = o.chat || currentChat();
@@ -659,7 +693,8 @@
         event: event,
         relationScores: relationScores,
         parents: parents,
-        chatLines: chatLines
+        chatLines: chatLines,
+        hasImage: !!image
       });
 
       // 气泡先冒省略号（用户定的）
@@ -675,11 +710,23 @@
 
       let text = '';
       try {
-        text = await callModel(prompt, { temperature: 0.95, maxTokens: 120 });
+        text = await callModel(prompt, { temperature: 0.95, maxTokens: 120, image: image });
       } catch (e) {
-        console.warn('[宠物说话] 生成失败（忽略，不影响别的功能）:', (e && e.message) || e);
-        if (canBubble) hideBubble();
-        return null;
+        // 图挂了 / 后台那个模型根本不认图 → 退回纯文字。
+        // ⚠️ 绝不能因为一张图让它变成哑巴 —— 看图是加分项, 说话才是本职。
+        if (image) {
+          try {
+            text = await callModel(prompt, { temperature: 0.95, maxTokens: 120 });
+          } catch (e2) {
+            console.warn('[宠物说话] 带图、不带图都失败了（忽略）:', (e2 && e2.message) || e2);
+            if (canBubble) hideBubble();
+            return null;
+          }
+        } else {
+          console.warn('[宠物说话] 生成失败（忽略，不影响别的功能）:', (e && e.message) || e);
+          if (canBubble) hideBubble();
+          return null;
+        }
       }
       text = String(text || '').trim();
       if (!text) {

@@ -2021,7 +2021,21 @@
 //     主 API (含谷歌 Key 池轮询 + 角色独立 API), 不再走「识图 API 设置」那一栏
 //   · index.html 的 cove-walk-host.js ?v= 0.1.2 → 0.1.3
 //   · modules/cove-sandbox.js   —— 只改了一句注释 (宿主代打的是主 API, 不是识图)
-const CACHE_VERSION = 'v0.2.145.0';
+// v0.2.145.0 之后 (2026-12-02): 宠物能"看见"云中漫步里眼前那一帧 —— 【bump CACHE_VERSION】。
+//   用户原话:「这个旅行画面能不能也发给宠物的API看呢？阅后即焚那种」
+//   ⚠️ 这次必须 bump: 改动落在 pet-nest.js / pet-speech.js 这两个【index.html 里带 ?v= 的
+//      预缓存模块】上, 而 index.html 自己是 cache-first —— 不 bump 的话手机上拿到的还是
+//      旧 index.html → 旧 ?v= → 宠物永远看不见图 ("改完还是不行" 那个老毛病)。
+//   · modules/pet-speech.js      —— callModel() 支持一张图 (OpenAI 兼容走 content 数组,
+//                                  谷歌原生由 toGeminiRequestData 转 inline_data);
+//                                  petSpeak 新增 opts.image; 看图失败自动退回纯文字
+//                                  (后台那个模型不认图时不许变哑巴)
+//   · modules/pet-nest.js        —— quickCare/care 把 image 透传给 petSpeak
+//   · modules/cove-walk-host.js  —— cove:petAction 里的 image 转手给 quickCare
+//   · modules/cove-sandbox.js    —— 点摸摸/喂食/陪玩时抓当前一帧一起递上去
+//   · index.html 的 ?v= 已 bump: pet-nest.js 0.0.39→0.0.40、pet-speech.js 0.0.6→0.0.7、
+//     cove-walk-host.js 0.1.5→0.1.7 (前两笔桌宠接入也漏了 bump, 一并补上)
+const CACHE_VERSION = 'v0.2.146.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

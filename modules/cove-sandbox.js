@@ -1259,6 +1259,44 @@
     return canvas.toDataURL('image/jpeg', 0.86);
   }
 
+  /**
+   * 抓一帧给沙盒里那只桌宠看 (2026-12-02)
+   *
+   * 用户原话: 「这个旅行画面能不能也发给宠物的API看呢？阅后即焚那种」
+   *
+   * 全景和老的 KartaView 两条路都要照顾到:
+   *   · 全景 → canvas 上就是用户眼睛看到的全部, 直接抓
+   *   · KartaView → 【不能】直接把 <img> 画进 canvas (那是 CDN 的跨域图, 会污染
+   *     画布, toDataURL 抛 SecurityError)。得走 api('image') 让代理把字节取回来,
+   *     再按 cover 的裁切框裁一帧 —— 跟发问那条链路同一个办法。
+   *
+   * 抓不到就返回空串: 宠物照样说话, 只是看不见 —— 看图是加分项, 不是前提。
+   */
+  async function captureViewForPet(width) {
+    const w = width || 720;
+    try {
+      if (window.CovePanoStreet && window.CovePanoStreet.enabled()) {
+        return await window.CovePanoStreet.captureForAsk(w);
+      }
+    } catch (e) { return ''; }
+
+    if (!S.current) return '';
+    const candidates = imageVariants(S.current).filter((u) => !variantFailed(S.current, u));
+    if (!candidates.length) return '';
+    try {
+      const res = await api('image', { candidates: JSON.stringify(candidates) });
+      let url = (res && res.dataUrl) || '';
+      if (!url) return '';
+      const rect = currentCropRect();
+      if (rect) {
+        try { url = await cropToFrame(url, rect, w); } catch (e) { /* 裁不了就用整张 */ }
+      }
+      return url;
+    } catch (e) {
+      return '';
+    }
+  }
+
   function buildAskPrompt(frozen, question, recentLog) {
     const lines = [];
     lines.push('你们正一起在街上走着。下面这张照片，就是你俩此刻眼睛看到的画面。');
@@ -2384,7 +2422,20 @@
     if (window.CompanionLayer && typeof window.CompanionLayer.init === 'function') {
       window.CompanionLayer.init({
         ns: 'cove',
-        onPetAction: function (action) { postToHost({ type: 'cove:petAction', action: action }); },
+        onPetAction: function (action) {
+          // 🔴 2026-12-02 用户要求: 摸摸 / 喂食 / 陪玩 时, 顺手把【眼前这一帧】
+          //   也交给宠物的 API 看一眼 —— 阅后即焚: 只跟着这一条消息走一趟,
+          //   不落库、不进聊天记录 (落地在 pet-speech.js callModel 的注释里)。
+          if (action === 'feed' || action === 'comfort' || action === 'play') {
+            captureViewForPet(720).then((img) => {
+              postToHost({ type: 'cove:petAction', action: action, image: img || '' });
+            }).catch(() => {
+              postToHost({ type: 'cove:petAction', action: action });
+            });
+            return;
+          }
+          postToHost({ type: 'cove:petAction', action: action });
+        },
         onBallAction: function (action) { postToHost({ type: 'cove:ballAction', action: action }); }
       });
     }

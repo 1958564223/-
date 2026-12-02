@@ -202,7 +202,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <script src="modules/reading-room.js?v=0.1.9" defer></script>
   <!-- 云中漫步 (2026-12-01): 免卡街景，宿主桥接。2026-12-02 改成走【主 API】——
        街景对话由宿主直接发多模态请求（主聊天/影院同一套，含谷歌 Key 池轮询）。 -->
-  <script src="modules/cove-walk-host.js?v=0.1.5" defer></script>
+  <script src="modules/cove-walk-host.js?v=0.1.7" defer></script>
 
   <!-- 第七层：其余功能 -->
   <script src="api-config.js?v=0.0.36" defer></script>
@@ -396,13 +396,13 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
                         modules/reading-room.js 0.1.8 → 0.1.9。
        新增回归: tests/companion-api-preset.test.cjs。
        ⚠️ index.html 自己不带 ?v=，SW 对它是 cache-first → 必须 bump CACHE_VERSION。 -->
-  <script src="modules/pet-nest.js?v=0.0.39" defer></script>
+  <script src="modules/pet-nest.js?v=0.0.40" defer></script>
   <!-- 宠物屋的生图模块 (可选, 没有生图通道时宠物照样长大, 只是不换模样)
        必须在 pet-nest.js 之后 —— 它要拿 PetNest.getDb() 往同一个库存资产。 -->
   <script src="modules/pet-image.js?v=0.0.9" defer></script>
   <!-- 宠物说话系统 (宠物自己开口)
        必须在 pet-nest.js 之后 —— 它要拿 PetNest.listPets() 和 rules.dimensionScores()。 -->
-  <script src="modules/pet-speech.js?v=0.0.6" defer></script>
+  <script src="modules/pet-speech.js?v=0.0.7" defer></script>
   <link rel="stylesheet" href="css/pet-nest.css?v=0.0.20">
   <!-- 主入口（最后加载，调用 init） -->
   <script src="modules/init-and-state.js?v=0.0.87" defer></script>

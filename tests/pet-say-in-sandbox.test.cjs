@@ -284,7 +284,7 @@ function makeSandbox(cfg) {
     const sw = read('sw.js');
 
     const pairs = [
-      ['pet-speech.js', '0.0.6', home],
+      ['pet-speech.js', '0.0.7', home],
       ['reading-room.js', '0.1.9', home],
       ['cinema-room.js', '0.35.3', home],
       ['cinema-live.js', '2.5.2', home],

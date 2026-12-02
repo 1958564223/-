@@ -577,7 +577,11 @@
     try {
       // ⚠️ silent: true —— 宿主那条 toast 在 iframe 底下, 用户根本看不见,
       //   结果消息回传给沙盒, 由沙盒自己的提示条显示。
-      result = await pn.quickCare(action, { silent: true });
+      // 🔴 image: 沙盒把"眼前这一帧"一起递进来了 (2026-12-02 用户要求:
+      //   「这个旅行画面能不能也发给宠物的API看呢？阅后即焚那种」)。
+      //   我们只是【转手】—— 交给 PetNest.quickCare → PetSpeech.petSpeak,
+      //   那张图只活在这一次模型请求里, 不写 DB、不进聊天记录。
+      result = await pn.quickCare(action, { silent: true, image: (d && d.image) || null });
     } catch (e) {
       result = { ok: false, message: '照顾失败：' + ((e && e.message) || e) };
     }

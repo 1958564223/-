@@ -1721,10 +1721,14 @@
           await reportSignal(sigKey, 1);
         } catch (e) { /* 忽略 */ }
         // 真的照顾成功了 → 让它自己说一句（用户 2026-10-25：要「每次摸摸了、陪玩了、喂了…自己说一句」）
+        // 🔴 2026-12-02: 多带一个 image —— 街景里点「摸摸」时, 宿主会把眼前那一帧一起递进来,
+        //   宠物就能"看见"用户在哪儿 (阅后即焚, 不落库)。没有就不传, 行为跟以前一样。
         if (status === 'fed' || status === 'played' || status === 'comforted') {
           try {
             if (window.PetSpeech && typeof window.PetSpeech.petSpeak === 'function') {
-              window.PetSpeech.petSpeak(row, action === 'feed' ? 'feed' : action === 'play' ? 'play' : 'comfort', {});
+              window.PetSpeech.petSpeak(row, action === 'feed' ? 'feed' : action === 'play' ? 'play' : 'comfort', {
+                image: opts.image || null
+              });
             }
           } catch (e) { /* 忽略 —— 说话失败不能影响照顾 */ }
         }
@@ -3945,7 +3949,7 @@ function careActionForButton(btnId) {
       return { ok: false, status: 'no_pet', message: '小窝里还没有宝宝' };
     }
     try {
-      const result = await care(action, { petIds: [pet.id], actor: 'user' });
+      const result = await care(action, { petIds: [pet.id], actor: 'user', image: o.image || null });
       const receipt = result.results[0] || {};
       const msg = STATUS_TEXT[receipt.status] || '这次没什么反应';
       if (!o.silent) showToastSafe(msg, receipt.status === 'no_food' ? 'warning' : 'success');
