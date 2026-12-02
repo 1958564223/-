@@ -603,6 +603,13 @@ button { font-family: inherit; }
   border-color: rgba(255, 212, 138, .42);
 }
 .cove-ask-msg.is-error { border-color: rgba(255, 140, 140, .5); color: #ffd2d2; }
+/* 宠物说的 —— 跟"陪你出门的那个角色"说的话区分开，一眼看得出是谁在开口 */
+.cove-ask-msg.is-pet {
+  align-self: flex-start;
+  background: rgba(46, 104, 148, .28);
+  border-color: rgba(150, 216, 255, .42);
+  color: #dcf1ff;
+}
 
 .cove-bottom-row {
   display: flex;

@@ -1411,6 +1411,30 @@
   }
 
   /**
+   * 宠物说的话 → 聊天记录里的一条 + 桌宠头顶冒个气泡 (2026-12-02)
+   *
+   * 【为什么】云中漫步是独立 iframe 页面, 开着的时候宿主聊天框整屏被盖住。
+   *   pet-speech.js 只把话写进主聊天历史 + 重绘宿主聊天框 —— 用户在街景里
+   *   一个像素都看不见 (跟影院 / 读书屋是同一个问题, 用户当时原话:
+   *   「外面宠物说的话没办法刷新进图书馆的聊天框里」)。
+   *   话本身已经落库了, 这里只负责【界面同步】。
+   */
+  function appendPetMsg(d) {
+    const name = String((d && d.petName) || '').trim() || '宠物';
+    const text = String((d && d.text) || '').trim();
+    if (!text) return;
+    pushLog('pet', text, name);
+    // 沙盒里这只桌宠头顶也冒一句 (用户要"看得见它在说话")
+    if (window.CompanionLayer && typeof window.CompanionLayer.say === 'function') {
+      window.CompanionLayer.say(name, text);
+    }
+    // 聊天记录收起来时用提示条兜一下, 不然这句话等于白说
+    if (S.logCollapsed && window.CompanionLayer && typeof window.CompanionLayer.toast === 'function') {
+      window.CompanionLayer.toast('🐾 ' + name + '：' + text);
+    }
+  }
+
+  /**
    * 聊天记录收起来 / 展开。
    *
    * 2026-12-02 用户实测: "聊天记录直接覆盖在画面上越来越多, 无法收缩折叠, 就会遮挡主屏幕"
@@ -1424,6 +1448,8 @@
     if (!S.logCollapsed) wrap.classList.remove('has-new');
     const btn = D.askLogToggle;
     if (btn) btn.setAttribute('aria-expanded', S.logCollapsed ? 'false' : 'true');
+    // 记录展开/收起会改变底部这一坨的高度 → 桌宠得跟着挪, 别压住输入条
+    layoutPetBottom();
   }
 
   function renderLog() {
@@ -1433,9 +1459,15 @@
     box.innerHTML = '';
     list.forEach((m) => {
       const el = document.createElement('div');
-      el.className = 'cove-ask-msg' + (m.role === 'user' ? ' is-user' : m.role === 'error' ? ' is-error' : '');
+      el.className = 'cove-ask-msg'
+        + (m.role === 'user' ? ' is-user'
+          : m.role === 'error' ? ' is-error'
+            : m.role === 'pet' ? ' is-pet' : '');
       // 回答是谁说的 —— 换了角色陪出门, 得让人知道这句是他说的
-      const prefix = (m.role === 'ai' && m.who) ? (m.who + '：') : '';
+      // (宠物说的话单独一种气泡, 也要标出是哪个小家伙)
+      const prefix = m.role === 'pet'
+        ? ('🐾 ' + (m.who || '宠物') + '：')
+        : ((m.role === 'ai' && m.who) ? (m.who + '：') : '');
       el.textContent = prefix + m.text;
       box.appendChild(el);
     });
@@ -1445,6 +1477,8 @@
     const wrap = D.askLogWrap;
     if (wrap) wrap.classList.toggle('is-empty', list.length === 0);
     if (D.askLogCount) D.askLogCount.textContent = list.length ? String(list.length) : '';
+    // 多聊几句这一坨会长高 → 桌宠跟着挪, 别被压在聊天记录下面
+    layoutPetBottom();
   }
 
   // ================================================================ 收藏
@@ -1923,6 +1957,7 @@
     D.street.classList.add('is-active');
     layoutSprites();
     if (window.CovePanoStreet) window.CovePanoStreet.enter();
+    layoutPetBottom();
   }
 
   function enterDeck() {
@@ -1933,6 +1968,29 @@
     layoutDeck();
     layoutSprites();   // 把两个小人搬回码头画框里
     if (window.CovePanoStreet) window.CovePanoStreet.leave();
+    layoutPetBottom();
+  }
+
+  /**
+   * 把沙盒里那只桌宠抬到底部控件【上面】(2026-12-02)
+   *
+   * 【为什么】companion-layer.css 里桌宠默认 bottom:92px —— 影院 / 读书屋底部
+   *   只有一条聊天输入, 92px 刚好。可云中漫步的街景页底部是【一整套】:
+   *   聊天记录 + 问话输入 + 按住前进 + 状态栏。实测桌宠会压住「按住前进」的
+   *   上半截和输入条。
+   *
+   * 【怎么不碰共用样式】读书屋也是这个做法 —— 它算完把值写进
+   *   CSS 变量 --cx-pet-bottom (reading-sandbox.js), 共用样式一个字节都不用改。
+   *   码头页量不到 (street 段是 display:none) → 去掉变量, 回到默认 92px。
+   */
+  function layoutPetBottom() {
+    try {
+      const root = document.documentElement;
+      const bottom = document.querySelector('.cove-bottom');
+      const h = (S.screen === 'street' && bottom) ? bottom.getBoundingClientRect().height : 0;
+      if (h > 0) root.style.setProperty('--cx-pet-bottom', Math.round(h + 12) + 'px');
+      else root.style.removeProperty('--cx-pet-bottom');
+    } catch (e) { /* ignore */ }
   }
 
   // ================================================================ 宿主通信
@@ -2005,6 +2063,19 @@
       if (S.pendingAsk && S.pendingAsk.requestId === d.requestId) {
         if (d.ok) S.pendingAsk.resolve({ text: String(d.text || ''), who: String(d.who || '') });
         else S.pendingAsk.reject(new Error(d.error || 'AI 没回。'));
+      }
+    } else if (d.type === 'cove:companion') {
+      // 宿主把"这只宠物长什么样"下发下来了 → 沙盒自己画一份
+      // (宿主那份被 display:none 了, 一个像素都进不来)
+      if (window.CompanionLayer && typeof window.CompanionLayer.setPet === 'function') {
+        window.CompanionLayer.setPet(d.pet || null);
+      }
+    } else if (d.type === 'cove:petSay') {
+      appendPetMsg(d);
+    } else if (d.type === 'cove:petActionResult') {
+      // 宿主那边照顾完了 → 提示条在沙盒里显示 (宿主那条 toast 在 iframe 底下, 看不见)
+      if (window.CompanionLayer && typeof window.CompanionLayer.toast === 'function') {
+        window.CompanionLayer.toast(d.message || '');
       }
     } else if (d.type === 'cove:closed') {
       // 宿主说要收掉了
@@ -2292,6 +2363,16 @@
 
   function boot() {
     cacheDom();
+    // 桌宠 + 悬浮球: 宿主为了省电把它们整套 display:none 了, 这里在 iframe 里再画一份。
+    // 跟影院 / 读书屋共用 modules/companion-layer.js —— 宠物大脑始终在宿主,
+    // 这一层只负责"演出"(显示/换帧/拖动/冒泡/菜单)。
+    if (window.CompanionLayer && typeof window.CompanionLayer.init === 'function') {
+      window.CompanionLayer.init({
+        ns: 'cove',
+        onPetAction: function (action) { postToHost({ type: 'cove:petAction', action: action }); },
+        onBallAction: function (action) { postToHost({ type: 'cove:ballAction', action: action }); }
+      });
+    }
     // Mapillary 全景引擎: 把父级的状态和回调注进去, 之后各处再短路过去
     if (window.CovePanoStreet) {
       window.CovePanoStreet.init({
@@ -2324,8 +2405,8 @@
       loadPack('ai');
     }
 
-    window.addEventListener('resize', () => { layoutDeck(); layoutSprites(); });
-    window.addEventListener('orientationchange', () => { layoutDeck(); layoutSprites(); });
+    window.addEventListener('resize', () => { layoutDeck(); layoutSprites(); layoutPetBottom(); });
+    window.addEventListener('orientationchange', () => { layoutDeck(); layoutSprites(); layoutPetBottom(); });
 
     // 退出: 告诉宿主把 iframe 收掉 (影院踩过「只剩 iframe 盖住整屏」的坑)
     window.addEventListener('pagehide', () => postToHost({ type: 'cove:closed' }));

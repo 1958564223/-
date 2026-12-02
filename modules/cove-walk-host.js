@@ -492,6 +492,151 @@
     })();
   }
 
+  // =========================================================================
+  // 🔴 2026-12-02: 桌宠 + 悬浮球 跟着用户进云中漫步
+  //
+  // 跟影院 (cinema-room.js:3361) / 读书屋 (reading-room.js:452) 一模一样的做法 ——
+  // 用户要求「看看影院和图书馆是怎么把宠物接入的，照样把宠物也接进去」。
+  //
+  // 【为什么宿主这边给不了】开沙盒时宿主是【彻底静默】的 (见 pauseHostTimers):
+  //   #phone-screen / #pn-desktop-pet / #floating-ball 全 display:none, 动画全停。
+  //   宿主那份桌宠和悬浮球【进不来】。
+  //   → 宿主把"这只宠物长什么样"下发下去 (cove:companion), 由沙盒再画一份
+  //     (沙盒那边是 modules/companion-layer.js, id 都是 cx- 前缀)。
+  //
+  // 【宠物的话还是宿主说的 —— 上文跟外面一模一样】
+  //   沙盒只负责"演出": 点「摸摸」→ host 的 PetNest.quickCare()
+  //   → petSpeak() (上文 = 宿主那条会话的真实聊天记录)
+  //   → 宿主广播 pet:spoke → 这里转发进沙盒 (cove:petSay)
+  //   → 沙盒冒气泡 + 聊天记录一条。
+  //   ⇒ 它在街景里收到的上文跟在外面【完全一样】;
+  //     而且街景里说的话本来就会写回主聊天历史 (cove:chatMessage),
+  //     所以它还能听见刚刚你跟角色聊的那几句。
+  //
+  // 【发烫吗】不发热: 桌宠和悬浮球是画在【已经在渲染的 iframe 里面】的,
+  //   不新增合成图层; 宿主静默那一段一个字没动。
+  //   桌宠空闲 = 1 条 transform/opacity 动画 + 1 个 5200ms 换帧定时器;
+  //   悬浮球空闲 = 0 (没有 setInterval / requestAnimationFrame)。
+  // =========================================================================
+
+  function postToFrame(msg) {
+    if (!frame) return;
+    try { frame.contentWindow.postMessage(msg, '*'); } catch (e) { /* noop */ }
+  }
+
+  function sendCompanion() {
+    if (!frame) return;
+    var pet = null;
+    try {
+      var pn = global.PetNest;
+      if (pn && typeof pn.desktopPetInfo === 'function') pet = pn.desktopPetInfo();
+    } catch (e) { pet = null; }
+    postToFrame({ type: 'cove:companion', pet: pet || null });
+  }
+
+  /**
+   * 外面（宿主）的宠物说了话 → 转发进街景的聊天记录
+   *
+   * 【为什么】云中漫步是独立 iframe, 一打开就整屏盖住宿主的聊天框。
+   *   pet-speech.js 只把话写进主聊天历史 + 重绘宿主聊天框 —— 用户在街景里
+   *   一个像素都看不见。消息本身已经落库 (退出街景照样看得到), 这里只同步界面。
+   *
+   * 【为什么不按 chatId 过滤】影院 / 读书屋绑的是某一条会话, 要过滤;
+   *   云中漫步里陪你出门的角色可以随时换, 而宠物屋不属于任何一条会话 ——
+   *   它是"用户养的那只", 跟谁出门都该跟着。所以这里不过滤, 一律转进去。
+   */
+  function handleCovePetSpoke(e) {
+    if (!frame) return;
+    var d = (e && e.detail) || null;
+    if (!d || !String(d.text || '').trim()) return;
+    postToFrame({
+      type: 'cove:petSay',
+      petName: d.petName || '宠物',
+      text: String(d.text),
+      timestamp: Number(d.timestamp) || Date.now()
+    });
+  }
+  try { global.addEventListener('pet:spoke', handleCovePetSpoke); } catch (e) { /* noop */ }
+
+  /** 沙盒里的桌宠点了「摸摸 / 喂食 / 陪玩 / 进小屋」→ 宿主这边真的去做 */
+  async function handleCovePetAction(d) {
+    var action = String((d && d.action) || '').trim();
+    if (!action) return;
+    var pn = global.PetNest;
+    if (!pn || typeof pn.quickCare !== 'function') return;
+
+    if (action === 'enter') {
+      // 「进入小屋」是把宠物屋开到宿主那一层 → 先把街景收掉, 否则用户看不到
+      closeSandbox();
+      try { if (typeof global.openPetNest === 'function') global.openPetNest(); } catch (e) { /* noop */ }
+      return;
+    }
+    if (action !== 'feed' && action !== 'comfort' && action !== 'play') return;
+
+    var result = null;
+    try {
+      // ⚠️ silent: true —— 宿主那条 toast 在 iframe 底下, 用户根本看不见,
+      //   结果消息回传给沙盒, 由沙盒自己的提示条显示。
+      result = await pn.quickCare(action, { silent: true });
+    } catch (e) {
+      result = { ok: false, message: '照顾失败：' + ((e && e.message) || e) };
+    }
+    postToFrame({
+      type: 'cove:petActionResult',
+      action: action,
+      ok: !!(result && result.ok),
+      message: (result && result.message) || ''
+    });
+  }
+
+  /** 沙盒里的悬浮球点了菜单 → 宿主这边真的去做 */
+  function handleCoveBallAction(d) {
+    var action = String((d && d.action) || '').trim();
+    if (!action) return;
+    var fb = global.FloatingBall;
+    if (!fb || typeof fb.handleMenuAction !== 'function') return;
+    // ⚠️ 悬浮球的菜单动作全都在宿主那一层做 (开弹窗/切预设/清聊天记录…),
+    //   宿主被 iframe 整屏盖着 → 先把街景收掉, 用户才看得见结果。
+    closeSandbox();
+    try { fb.handleMenuAction(action); } catch (e) { /* noop */ }
+    try { if (typeof fb.syncFromStorage === 'function') fb.syncFromStorage(); } catch (e) { /* noop */ }
+  }
+
+  /** 沙盒里的悬浮球要列 API 预设 (沙盒够不着 db.apiPresets) */
+  function handleCoveApiPresets() {
+    var fb = global.FloatingBall;
+    if (!fb || typeof fb.listApiPresets !== 'function') return;
+    Promise.resolve(fb.listApiPresets()).then(function (res) {
+      postToFrame({
+        type: 'cove:apiPresets',
+        ok: !!(res && res.ok),
+        presets: (res && res.presets) || [],
+        currentId: (res && res.currentId != null) ? res.currentId : null
+      });
+    });
+  }
+
+  /**
+   * 沙盒里就地换 API 预设 → 宿主真的去换
+   *
+   * ⚠️ 不退出街景: 用户把悬浮球带进来就是为了方便换预设, 为换预设把这一场踢掉本末倒置
+   *   (跟影院 / 读书屋同一条规矩)。
+   * ⚠️ 云中漫步这边【不用重推配置】: coveApiConfig() 每次发问都是现解析的,
+   *   不像影院那样缓存 _mainApiCfg —— 换完下一次发问自然就用上了。
+   */
+  function handleCoveSwitchApiPreset(d) {
+    var id = d && d.id;
+    var fb = global.FloatingBall;
+    if (!fb || typeof fb.switchApiPreset !== 'function') return;
+    Promise.resolve(fb.switchApiPreset(id, { silent: true })).then(function (res) {
+      postToFrame({
+        type: 'cove:apiPresetSwitched',
+        ok: !!(res && res.ok),
+        name: (res && res.name) || ''
+      });
+    });
+  }
+
   // ---------------------------------------------------------------- 开 / 关
 
   function closeSandbox() {
@@ -511,13 +656,16 @@
 
     frame = document.createElement('iframe');
     frame.id = 'cove-sandbox-frame';
-    frame.src = 'cove-sandbox/index.html?v=0.1.3';
+    frame.src = 'cove-sandbox/index.html?v=0.1.5';
     frame.setAttribute('allow', 'autoplay; encrypted-media; fullscreen; microphone');
     frame.style.cssText =
       'position:fixed;inset:0;width:100%;height:100%;border:0;z-index:2147483647;' +
       'background:#0e0b18;';
     document.body.appendChild(frame);
-    frame.addEventListener('load', sendInit);
+    frame.addEventListener('load', function () {
+      sendInit();
+      sendCompanion();   // 桌宠长什么样: 加载完就下发一次, 别等 cove:ready 才有
+    });
   }
 
   // ---------------------------------------------------------------- 消息
@@ -529,6 +677,7 @@
     if (d.type === 'cove:ready') {
       ready = true;
       sendInit();
+      sendCompanion();   // 沙盒那侧已经起来了 → 补下发一次 (load 那次可能比 init 早)
     } else if (d.type === 'cove:ask') {
       handleCoveAsk(d);
     } else if (d.type === 'cove:pickChat') {
@@ -537,6 +686,14 @@
       sendInit();
     } else if (d.type === 'cove:chatMessage') {
       handleCoveChatMessage(d);
+    } else if (d.type === 'cove:petAction') {
+      handleCovePetAction(d);
+    } else if (d.type === 'cove:ballAction') {
+      handleCoveBallAction(d);
+    } else if (d.type === 'cove:needApiPresets') {
+      handleCoveApiPresets();
+    } else if (d.type === 'cove:switchApiPreset') {
+      handleCoveSwitchApiPreset(d);
     } else if (d.type === 'cove:closed') {
       closeSandbox();
     }
