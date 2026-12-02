@@ -1435,10 +1435,14 @@
   }
 
   /**
-   * 聊天记录收起来 / 展开。
+   * 聊天记录收起 / 展开。
    *
    * 2026-12-02 用户实测: "聊天记录直接覆盖在画面上越来越多, 无法收缩折叠, 就会遮挡主屏幕"
    * → 收起时整条记录藏起来, 只留上面那条窄条 (画面全露出来)。
+   *
+   * 2026-12-02 再改: 用户说「收起来都有点挡视线, 做成图书馆那种, 收起来聊天框在最下面」
+   * → 收起时把窄条挪到屏幕最底边, 问话输入框一起让开 (读书屋 #rr-chat.collapsed
+   *   也是 body + 输入框全藏, 只剩一条 header 贴底)。前进按钮留着, 靠右站。
    */
   function setLogCollapsed(collapsed) {
     const wrap = D.askLogWrap;
@@ -1448,7 +1452,18 @@
     if (!S.logCollapsed) wrap.classList.remove('has-new');
     const btn = D.askLogToggle;
     if (btn) btn.setAttribute('aria-expanded', S.logCollapsed ? 'false' : 'true');
-    // 记录展开/收起会改变底部这一坨的高度 → 桌宠得跟着挪, 别压住输入条
+    syncLogCollapsedLayout();
+  }
+
+  /**
+   * 把"收起"这个状态落到布局上 —— 窄条贴底 / 输入框让开 / 桌宠跟着挪。
+   * ⚠️ 一条消息都没有时窄条本身是隐藏的 (is-empty), 这时候不能把输入框也藏了,
+   *   否则下面整块空掉, 用户连问都问不了。
+   */
+  function syncLogCollapsedLayout() {
+    const on = !!S.logCollapsed && S.log.length > 0;
+    const box = D.street ? D.street.querySelector('.cove-bottom') : null;
+    if (box) box.classList.toggle('is-log-collapsed', on);
     layoutPetBottom();
   }
 
@@ -1477,8 +1492,8 @@
     const wrap = D.askLogWrap;
     if (wrap) wrap.classList.toggle('is-empty', list.length === 0);
     if (D.askLogCount) D.askLogCount.textContent = list.length ? String(list.length) : '';
-    // 多聊几句这一坨会长高 → 桌宠跟着挪, 别被压在聊天记录下面
-    layoutPetBottom();
+    // 有条数了才能收起成一条; 多聊几句这一坨会长高 → 桌宠跟着挪
+    syncLogCollapsedLayout();
   }
 
   // ================================================================ 收藏
@@ -1957,7 +1972,7 @@
     D.street.classList.add('is-active');
     layoutSprites();
     if (window.CovePanoStreet) window.CovePanoStreet.enter();
-    layoutPetBottom();
+    syncLogCollapsedLayout();
   }
 
   function enterDeck() {

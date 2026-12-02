@@ -511,6 +511,9 @@ button { font-family: inherit; }
   bottom: 0;
   padding: 0 12px calc(12px + var(--cove-safe-bottom));
   z-index: 5;
+  /* 用 flex 列是为了"收起"时能改顺序 —— 把那条窄条挪到最下面 (见下面 is-log-collapsed) */
+  display: flex;
+  flex-direction: column;
 }
 
 /* ---------- 聊天记录 (可折叠) ----------
@@ -571,6 +574,20 @@ button { font-family: inherit; }
 /* 收起: 记录藏起来, 箭头转成朝右 */
 .cove-ask-log-wrap.is-collapsed .cove-ask-log { display: none; }
 .cove-ask-log-wrap.is-collapsed .cove-ask-log-arrow { transform: rotate(-90deg); }
+
+/* ---------- 收起 = 读书屋那种"贴在屏幕最下面的一条" ----------
+   2026-12-02 用户原话: 「街景里那个聊天框就是收起来都有点挡视线，
+   能不能做成图书馆那种，收起来聊天框在最下面呢」
+
+   读书屋 (#rr-chat.collapsed) 的做法: 整块压到 46px, body 和输入框全 display:none,
+   只剩一条 header 贴在底边。这里照抄同样两件事:
+     ① 窄条挪到最下面 (刚才聊过 → 状态一行 → 窄条, 输入框让开)
+     ② 问话那条输入框一起收起来 —— 它才是真正挡视线的那块
+     前进按钮留着 (读书屋没有导航, 云中漫步离不开它), 靠右站。 */
+.cove-bottom.is-log-collapsed .cove-street-status { order: 1; margin-top: 0; margin-bottom: 6px; }
+.cove-bottom.is-log-collapsed .cove-bottom-row { order: 2; justify-content: flex-end; }
+.cove-bottom.is-log-collapsed .cove-ask-box { display: none; }
+.cove-bottom.is-log-collapsed .cove-ask-log-wrap { order: 3; margin-top: 8px; margin-bottom: 0; }
 
 .cove-ask-log {
   max-height: 24vh;
