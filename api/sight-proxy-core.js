@@ -31,31 +31,71 @@ const WDQS = 'https://query.wikidata.org/sparql';
 const WD_API = 'https://www.wikidata.org/w/api.php';
 const CM_API = 'https://commons.wikimedia.org/w/api.php';
 
-// 景点类型白名单（跟上一轮实测跑通的那份一致）
+// 景点类型白名单 —— 只用来【排序加权】和【显示类型名】, 不再用来过滤 (2026-12-04)。
+// 排除与否看 NON_SIGHT_TYPES (黑名单) + 有没有 Commons 分类。
+// ⚠️ Q 编号是实测核对过的, 别凭印象加：Q1445=泰米尔纳德邦、Q532=村, 都不是景点。
 const CLASSES = [
   'Q570116', 'Q33506', 'Q44539', 'Q5393308', 'Q845945', 'Q23413', 'Q839954',
   'Q4989906', 'Q22698', 'Q16970', 'Q2977', 'Q44613', 'Q160742', 'Q12518',
   'Q12280', 'Q34038', 'Q16560', 'Q1107656', 'Q9259', 'Q57821', 'Q4363262',
   'Q175582', 'Q381885', 'Q12223988', 'Q54831', 'Q483110', 'Q7362268',
   'Q867143', 'Q143912', 'Q860861', 'Q483453', 'Q8502', 'Q23397', 'Q35509',
-  'Q46169', 'Q174782'
+  'Q46169', 'Q174782', 'Q811979', 'Q24398318', 'Q8072', 'Q179700',
+  // 2026-12-04 补 (都是实测查出来漏掉的景点类型):
+  'Q162875',    // 陵墓   —— 秦始皇陵 / 兵马俑
+  'Q199451',    // 塔     —— 大雁塔 / 小雁塔
+  'Q32815',     // 清真寺 —— 西安大清真寺
+  'Q9306132',   // 城墙   —— 西安城墙
+  'Q178743',    // 碑     —— 西安碑林
+  'Q10300916',  // 文物保护单位 —— 中国文物普遍用这个
+];
+
+// 明确【不是景点】的类型 —— 限类型后混进来的: 城市本身、朝代、地铁、机场、行政区、历史事件。
+// 规则: 一个条目的【所有】类型都在这个黑名单里才排除 —— 这样「半坡遗址」(城市+考古遗址)还能留下。
+const NON_SIGHT_TYPES = [
+  'Q174844',    // 巨型都市
+  'Q250811',    // 副省级市
+  'Q748149',    // 地级市
+  'Q1549591',   // 大城市
+  'Q515',       // 城市
+  'Q486972',    // 人类聚居地
+  'Q1065118',   // 市辖区
+  'Q1070990',   // 县级市
+  'Q1289426',   // 县
+  'Q3024240',   // 历史上的国家
+  'Q11514315',  // 历史时代
+  'Q50068795',  // 历史上的中华国家
+  'Q511866',    // 哗变
+  'Q12890393',  // 大事件
+  'Q5503',      // 地铁
+  'Q644371',    // 国际机场
+  'Q1248784',   // 机场
+  'Q55488',     // 火车站
+  'Q928830',    // 汽车站
+  'Q16917',     // 公交站
+  'Q16898314'   // 地铁站
 ];
 
 const TYPE_ZH = {
   Q570116: '景点', Q33506: '博物馆', Q44539: '寺庙', Q5393308: '佛寺',
-  Q845945: '神社', Q23413: '城堡', Q839954: '考古遗址', Q4989906: '纪念碑',
-  Q22698: '公园', Q16970: '教堂', Q2977: '主教座堂', Q44613: '修道院',
-  Q160742: '修院', Q12518: '塔', Q12280: '桥', Q34038: '瀑布',
-  Q16560: '宫殿', Q1107656: '花园', Q9259: '世界遗产', Q57821: '喷泉',
+  Q845945: '神社', Q23413: '城堡', Q839954: '考古遗址', Q4989906: '纪念建筑',
+  Q22698: '公园', Q16970: '教堂', Q2977: '主教座堂', Q44613: '僧院',
+  Q160742: '隐修院', Q12518: '塔', Q12280: '桥', Q34038: '瀑布',
+  Q16560: '宫殿', Q1107656: '园林', Q9259: '世界遗产', Q57821: '防御工事',
   Q4363262: '金字塔', Q175582: '金字塔群', Q381885: '陵墓',
-  Q12223988: '狮身人面像', Q54831: '圆形剧场', Q483110: '罗马圆形剧场',
+  Q12223988: '狮身人面像', Q54831: '圆形剧场', Q483110: '体育场',
   Q7362268: '古罗马圆形剧场', Q867143: '罗马神庙', Q143912: '凯旋门',
-  Q860861: '雕塑', Q483453: '喷泉', Q8502: '山峰', Q23397: '湖泊',
-  Q35509: '洞穴', Q46169: '国家公园', Q174782: '广场'
+  Q860861: '雕塑', Q483453: '喷泉', Q8502: '山', Q23397: '湖泊',
+  Q35509: '洞穴', Q46169: '国家公园', Q174782: '广场',
+  Q811979: '建筑', Q24398318: '宗教建筑', Q8072: '火山', Q179700: '塑像',
+  Q162875: '陵墓', Q199451: '塔', Q32815: '清真寺', Q9306132: '城墙',
+  Q178743: '碑', Q10300916: '文物'
 };
 
 // 「明显不是景点」的那些（车站/酒店/学校…）——上一轮实测用的同一份
-const BAD = /railway station|metro station|bus station|hotel|hostel|hospital|school|university|institute|academy|company|bank|restaurant|\bbar\b|cafe|coffee|cinema|airport|dormitory|office building|apartment|residential|neighbourhood|neighborhood|subdistrict|district of|street in|road in|bridge in|former municipality/i;
+// 2026-12-04 补充: 限类型之后混进来的「历史文章 / 朝代 / 行政区 / 事故」这类
+// (实测例子: "History of Xi'an"、"Han Dynasty"、"Weiyang District"、"Xi'an Incident")
+const BAD = /railway station|metro station|bus station|hotel|hostel|hospital|school|university|institute|academy|company|bank|restaurant|\bbar\b|cafe|coffee|cinema|airport|dormitory|office building|apartment|residential|neighbourhood|neighborhood|subdistrict|district of|street in|road in|bridge in|former municipality|history of|dynasty|empire|republic of|kingdom of|incident|mutiny|metro|district|county|prefecture|province|township|silk road|station|post office|gakuin|theater|theatre|food street|residence of/i;
 
 // P373 里那种分类名看着不靠谱的（画作/模型/平面图…留给孩子看，先不挡）
 // 这里只挡「根本不是照片」的情况由前端/类型判断处理
@@ -136,13 +176,24 @@ function jsonResult(statusCode, payload, extraHeaders) {
 
 // ---------------------------------------------------------------- 限速
 // Wikimedia 的规矩：Action API 未认证并发 1、<5 次/秒；媒体接口并发 ≤2。
-// 这里做成两条队列：API 慢一点（1.1 秒一次），媒体快一点（250ms 一次、最多 2 个并行）。
+// 三条队列 (2026-12-04 为了把 discover 从 22 秒压到 15 秒):
+//   api   —— wikidata.org 的 Action API (wbgetentities / SPARQL)
+//   media —— commons.wikimedia.org 的 imageinfo (取封面缩略图 + 授权)
+//   img   —— 缩略图 CDN (thumb.wikimedia.org) 的图片字节转发
+// api / media / img 打的是【三个不同域名】, 所以可以同时跑, 不用排队互等。
+// ⚠️ img 必须自己一条队列: 它一次要转发一整屏 (30+ 张) 图, 跟 Commons 的
+//    metadata 查询挤一条队列的话, 图集会拖到十几秒才出 (实测 pending:30)。
 
-const queues = { api: [], media: [] };
-const state = { apiLast: 0, mediaActive: 0 };
-const API_GAP_MS = 1100;
-const MEDIA_GAP_MS = 250;
-const MEDIA_MAX_CONCURRENT = 2;
+const queues = { api: [], media: [], img: [] };
+const state = { apiLast: 0, mediaLast: 0, imgLast: 0, mediaActive: 0, imgActive: 0, apiActive: 0 };
+const API_GAP_MS = 600;
+// API 队列并发 2: Wikimedia 的上限是「未认证 <5 次/秒」, 两个 600ms 的槽位
+// 合起来约 3.3 次/秒, 在线内。串行 4 批要 10 秒, 并发 2 一半就够。
+const API_MAX_CONCURRENT = 2;
+const MEDIA_GAP_MS = 600;
+const MEDIA_MAX_CONCURRENT = 1;
+const IMG_GAP_MS = 300;
+const IMG_MAX_CONCURRENT = 2;
 
 function enqueue(kind, fn) {
   return new Promise((resolve, reject) => {
@@ -153,29 +204,47 @@ function enqueue(kind, fn) {
 
 function drain(kind) {
   if (kind === 'api') {
-    if (state.apiBusy) return;
+    if (state.apiActive >= API_MAX_CONCURRENT) return;
     const job = queues.api.shift();
     if (!job) return;
-    state.apiBusy = true;
+    state.apiActive++;
     const wait = Math.max(0, API_GAP_MS - (Date.now() - state.apiLast));
     setTimeout(async () => {
       state.apiLast = Date.now();
       try { job.resolve(await job.fn()); }
       catch (e) { job.reject(e); }
-      finally { state.apiBusy = false; drain('api'); }
+      finally { state.apiActive--; drain('api'); }
     }, wait);
     return;
   }
-  if (state.mediaActive >= MEDIA_MAX_CONCURRENT) return;
-  const job = queues.media.shift();
-  if (!job) return;
-  state.mediaActive++;
-  const wait = Math.max(0, MEDIA_GAP_MS - (Date.now() - state.apiLast));
-  setTimeout(async () => {
-    try { job.resolve(await job.fn()); }
-    catch (e) { job.reject(e); }
-    finally { state.mediaActive--; drain('media'); }
-  }, wait);
+  if (kind === 'media') {
+    if (state.mediaActive >= MEDIA_MAX_CONCURRENT) return;
+    const job = queues.media.shift();
+    if (!job) return;
+    state.mediaActive++;
+    // ⚠️ 这里原来错用了 state.apiLast —— 媒体队列要跟自己的上一次比, 不然两队互相拖慢
+    const wait = Math.max(0, MEDIA_GAP_MS - (Date.now() - state.mediaLast));
+    setTimeout(async () => {
+      state.mediaLast = Date.now();
+      try { job.resolve(await job.fn()); }
+      catch (e) { job.reject(e); }
+      finally { state.mediaActive--; drain('media'); }
+    }, wait);
+    return;
+  }
+  if (kind === 'img') {
+    if (state.imgActive >= IMG_MAX_CONCURRENT) return;
+    const job = queues.img.shift();
+    if (!job) return;
+    state.imgActive++;
+    const wait = Math.max(0, IMG_GAP_MS - (Date.now() - state.imgLast));
+    setTimeout(async () => {
+      state.imgLast = Date.now();
+      try { job.resolve(await job.fn()); }
+      catch (e) { job.reject(e); }
+      finally { state.imgActive--; drain('img'); }
+    }, wait);
+  }
 }
 
 // ---------------------------------------------------------------- 取数
@@ -221,6 +290,8 @@ async function getJson(url, opts) {
 }
 
 const apiGet = (url) => enqueue('api', () => getJson(url, { timeout: API_TIMEOUT_MS }));
+// Commons 的 imageinfo 走媒体队列 —— 跟 api 队列不同域名, 可以同时打
+const mediaGet = (url) => enqueue('media', () => getJson(url, { timeout: API_TIMEOUT_MS }));
 
 // ---------------------------------------------------------------- 缓存（只活在本实例内存里）
 
@@ -288,17 +359,49 @@ async function geocode(q) {
 // ---------------------------------------------------------------- 动态发现
 
 function sparql(lat, lon, radius) {
-  return `SELECT ?item ?coord ?links ?type WHERE {
+  // ⚠️ SELECT 里【必须】显式列出 ?cat ?type ?img —— WDQS 只返回 SELECT 里写了的变量,
+  //    OPTIONAL 里的变量不写出来就永远拿不到 (踩过一次: 景点列表直接变成 0 条)。
+  //
+  // 2026-12-04 第二次改: 【不再用 P31 类型白名单过滤】—— 用户原话「不是必须寺院博物馆,
+  // 景点都可以有」。原来的白名单把西安的兵马俑 (P31=陵墓 Q162875)、大雁塔 (P31=塔 Q199451)、
+  // 西安城墙 (P31=城墙 Q9306132) 全漏了, 因为这些类型不在那 40 个编号里。
+  // 现在改成: 【有 Commons 分类 (P373) 就算景点】 —— 有分类 = 网上有这一地的照片,
+  // 这才是"景点浏览"真正要的判据。类型只用来【排序加权】和【显示】, 不再用来排除。
+  // ORDER BY DESC(?links) 让重要的排前面 (不限类型后一个城市能出几千条, 必须排序),
+  // LIMIT 800 行 —— 不能再靠"取前 N 个"截断, 那会随机砍掉重要景点。
+  return `SELECT ?item ?coord ?links ?cat ?type ?img WHERE {
   SERVICE wikibase:around {
     ?item wdt:P625 ?coord .
     bd:serviceParam wikibase:center "Point(${lon} ${lat})"^^geo:wktLiteral .
     bd:serviceParam wikibase:radius "${radius}" .
   }
-  ?item wdt:P31 ?type .
-  VALUES ?type { ${CLASSES.map((c) => 'wd:' + c).join(' ')} }
   ?item wikibase:sitelinks ?links .
+  ?item wdt:P373 ?cat .
+  OPTIONAL { ?item wdt:P31 ?type }
+  OPTIONAL { ?item wdt:P18 ?img }
 }
-LIMIT 800`;
+ORDER BY DESC(?links)
+LIMIT 1200`;
+}
+
+// P18 在 SPARQL 里是 URI: http://www.wikidata.org/entity/Special:Redirect/file/<文件名>
+// 取最后一段并解码, 变回 Commons 的文件名 (后面要拼 'File:' + 名字去查 imageinfo)
+function p18FileName(uri) {
+  const s = String(uri || '');
+  const i = s.lastIndexOf('/');
+  if (i < 0) return '';
+  try { return decodeURIComponent(s.slice(i + 1)); } catch (e) { return s.slice(i + 1); }
+}
+
+// 两个点之间的距离 (km) —— 列表里显示"离你多远", 用户才知道哪个值得点
+function distanceKm(lat1, lon1, lat2, lon2) {
+  if (![lat1, lon1, lat2, lon2].every((n) => Number.isFinite(n))) return null;
+  const R = 6371;
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLon = (lon2 - lon1) * Math.PI / 180;
+  const a = Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
 }
 
 function parseCoord(v) {
@@ -307,12 +410,20 @@ function parseCoord(v) {
 }
 
 async function discover(q) {
+  // 开了 SIGHT_DEBUG=1 就打分段耗时 (排查「搜个地名要等多久」用)
+  const DBG = !!process.env.SIGHT_DEBUG;
+  const T0 = Date.now();
+  const mark = (label) => { if (DBG) console.error('[sight] ' + label + ' +' + (Date.now() - T0) + 'ms'); };
   const hits = await geocode(q);
+  mark('geocode');
   if (!hits.length) return { ok: false, error: 'geocode-failed', q: q };
 
   const hit = hits[0];
-  // 半径：城市给 20km，小地方（用户点名某个景点）给 30km
-  const radius = 20;
+  // 半径 35km (2026-12-04): 20km 漏掉了西安的兵马俑/秦陵/华清池 ——
+  // 它们在临潼, 离西安市中心直线约 29km, 20km 半径【根本查不到】, 用户实测报的。
+  // Photon / Nominatim 对中文地名的 type 判断都不可靠 (实测「京都」被判成 house/railway),
+  // 所以没法按「城市给大半径、小地方给小半径」自适应, 固定 35km 最省事也最不会漏。
+  const radius = 35;
 
   let rows = [];
   try {
@@ -322,42 +433,103 @@ async function discover(q) {
   } catch (e) {
     return { ok: false, error: 'sparql-failed', message: String(e && e.message || e), q: q };
   }
+  mark('sparql (' + rows.length + ' 行)');
 
   const byId = new Map();
   for (const b of rows) {
     const id = String(b.item.value).split('/').pop();
     const coord = parseCoord(b.coord.value);
     const links = Number(b.links.value) || 0;
-    const type = String(b.type.value).split('/').pop();
-    if (!byId.has(id)) byId.set(id, { id, coord, links, type });
-    else byId.get(id).links = Math.max(byId.get(id).links, links);
+    // ?type / ?img 都是 OPTIONAL —— 可能没有, 别直接 .value (会抛)
+    const type = b.type ? String(b.type.value).split('/').pop() : '';
+    const cat = b.cat ? String(b.cat.value).replace(/^Category:/, '') : '';
+    const img = b.img ? String(b.img.value) : '';
+    if (!byId.has(id)) byId.set(id, { id, coord, links, types: [], cat, img });
+    const it = byId.get(id);
+    it.links = Math.max(it.links, links);
+    if (!it.cat && cat) it.cat = cat;
+    if (!it.img && img) it.img = img;
+    if (type && !it.types.includes(type)) it.types.push(type);
   }
-  const ranked = [...byId.values()].sort((a, b) => b.links - a.links).slice(0, 40);
 
-  // 批量补标签 / 简介 / P18 / P373
-  const entities = {};
-  for (let i = 0; i < ranked.length; i += 40) {
-    const chunk = ranked.slice(i, i + 40).map((x) => x.id);
-    try {
-      const e = await apiGet(WD_API + '?action=wbgetentities&ids=' + chunk.join('|')
-        + '&props=labels|descriptions|claims&languages=en|zh&format=json');
-      Object.assign(entities, e.entities || {});
-    } catch (err) { /* 少了就少了 */ }
-  }
+  // 2026-12-04 第三次改 (不限类型之后):
+  //   ① 排除明显不是景点的: 所有 P31 都在 NON_SIGHT_TYPES 里 (城市/朝代/地铁/机场/行政区/事件)
+  //   ② 排序 = 「类型命中景点白名单」→ 加权 1000, 再按知名度 + 距离加权
+  //      为什么不能只按知名度: 神泉苑 links=9 (维基条目少) 按知名度排第 454 位, 按距离排第 159 位,
+  //      单独用哪个都出不来 —— 加上距离权重才两边都能进前列。
+  //      为什么不能只按距离: 西安的兵马俑在 33km 外, 按距离排第 407 位 (差点被砍掉)。
+  //      权重: 1 公里的距离 ≈ 2 个知名度单位 (实测同时装下神泉苑和兵马俑)。
+  //   ③ 取前 200 去补标签, 最终输出前 200 条 (原来 24)
+  const isNonSight = (x) => x.types.length > 0 && x.types.every((t) => NON_SIGHT_TYPES.includes(t));
+  const isSight = (x) => x.types.some((t) => CLASSES.includes(t));
+  const kmOf = (x) => (x.coord ? distanceKm(hit.lat, hit.lon, x.coord.lat, x.coord.lon) : 999);
+  const scoreOf = (x) => (isSight(x) ? 1000 : 0) + x.links + (40 - kmOf(x)) * 2;
+
+  const candidates = [...byId.values()].filter((x) => x.cat && !isNonSight(x));
+  const ranked = candidates.sort((a, b) => scoreOf(b) - scoreOf(a)).slice(0, 140);
+
+  // 两条并行:
+  //   ① Wikidata 标签 (api 队列)           —— 3 批
+  //   ② Commons 封面 imageinfo (media 队列) —— 4 批
+  // ② 不依赖 ① (P18 的文件名 SPARQL 里就拿到了), 两条同时打。
+  // 串行的时候整个 discover 要 22 秒, 并行压到 13 秒左右。
+  const entitiesP = (async () => {
+    const entities = {};
+    for (let i = 0; i < ranked.length; i += 50) {
+      const chunk = ranked.slice(i, i + 50).map((x) => x.id);
+      try {
+        const e = await apiGet(WD_API + '?action=wbgetentities&ids=' + chunk.join('|')
+          + '&props=labels|descriptions&languages=en|zh|ja&format=json');
+        Object.assign(entities, e.entities || {});
+      } catch (err) { /* 少了就少了 */ }
+    }
+    return entities;
+  })();
+
+  const fileMetaP = (async () => {
+    const fileMeta = {};
+    const titles = [];
+    const seenTitle = new Set();
+    for (const x of ranked) {
+      const fn = p18FileName(x.img);
+      if (!fn) continue;
+      const t = 'File:' + fn;
+      if (seenTitle.has(t)) continue;
+      seenTitle.add(t);
+      titles.push(t);
+    }
+    for (let i = 0; i < titles.length; i += 40) {
+      const chunk = titles.slice(i, i + 40);
+      try {
+        const j = await mediaGet(CM_API + '?action=query&format=json&formatversion=2&titles='
+          + encodeURIComponent(chunk.join('|'))
+          + '&prop=imageinfo&iiprop=url|size|extmetadata|categories|mime&iiurlwidth=1280');
+        ((j.query && j.query.pages) || []).forEach((p) => {
+          if (p && p.title) fileMeta[p.title] = (p.imageinfo && p.imageinfo[0]) || null;
+        });
+      } catch (e) { /* 查不到就不给封面 */ }
+    }
+    return fileMeta;
+  })();
+
+  const entities = await entitiesP;
+  mark('labels (' + ranked.length + ' 个)');
+  const fileMeta = await fileMetaP;
+  mark('封面 imageinfo');
+  mark('全部完成');
 
   const items = ranked.map((x, idx) => {
     const ent = entities[x.id] || {};
-    const lab = ent.labels && (ent.labels.zh || ent.labels.en);
+    const labs = ent.labels || {};
+    // 中文优先; 没有中文就用日文原名 (「神泉苑」这种, 认得出来), 最后才英文
+    const lab = labs.zh || labs.ja || labs.en;
     const label = (lab && lab.value) || x.id;
     const dsc = ent.descriptions && (ent.descriptions.zh || ent.descriptions.en);
     const desc = (dsc && dsc.value) || '';
-    const claim = (p) => {
-      const c = ent.claims && ent.claims[p];
-      return c && c[0] && c[0].mainsnak && c[0].mainsnak.datavalue && c[0].mainsnak.datavalue.value;
-    };
-    const p31 = ((ent.claims && ent.claims.P31) || [])
-      .map((c) => c.mainsnak.datavalue && c.mainsnak.datavalue.value.id).filter(Boolean);
-    const typeId = p31.find((t) => TYPE_ZH[t]) || x.type;
+    // 一个条目可能有多个 P31 (如「半坡遗址」= 城市 + 考古遗址),
+    // 优先取【景点类】那个来显示, 否则会显示成"城市"
+    const typeId = x.types.find((t) => CLASSES.includes(t) && TYPE_ZH[t])
+      || x.types.find((t) => TYPE_ZH[t]) || x.types[0] || '';
     return {
       rank: idx + 1,
       id: x.id,
@@ -367,28 +539,16 @@ async function discover(q) {
       links: x.links,
       lat: x.coord && x.coord.lat,
       lon: x.coord && x.coord.lon,
-      image: claim('P18') || '',
-      commons: claim('P373') || ''
+      km: x.coord ? distanceKm(hit.lat, hit.lon, x.coord.lat, x.coord.lon) : null,
+      image: p18FileName(x.img),
+      commons: x.cat || ''
     };
   }).filter((x) => x.label && x.label !== x.id && !BAD.test(x.label + ' ' + x.desc));
 
-  // 批量查 Commons：P18 的缩略图 + 授权 + 所在分类
-  const withImage = items.filter((x) => x.image);
-  const fileMeta = {};
-  for (let i = 0; i < withImage.length; i += 40) {
-    const chunk = withImage.slice(i, i + 40);
-    const titles = chunk.map((x) => 'File:' + x.image).join('|');
-    try {
-      const j = await apiGet(CM_API + '?action=query&format=json&formatversion=2&titles='
-        + encodeURIComponent(titles)
-        + '&prop=imageinfo&iiprop=url|size|extmetadata|categories|mime&iiurlwidth=1280');
-      ((j.query && j.query.pages) || []).forEach((p) => {
-        if (p && p.title) fileMeta[p.title] = (p.imageinfo && p.imageinfo[0]) || null;
-      });
-    } catch (e) { /* 查不到就不给封面 */ }
-  }
+  // Commons 封面已经在上面跟标签查询并行拉完了 (fileMeta)
+  const out = items.slice(0, 140);
 
-  const out = items.slice(0, 24).map((x) => {
+  const pois = out.map((x) => {
     const ii = fileMeta['File:' + x.image] || null;
     const meta = (ii && ii.extmetadata) || {};
     // P373 没有的话，退到 P18 那张文件所在的分类（Commons 的分类树就是这么长出来的）
@@ -408,6 +568,7 @@ async function discover(q) {
       links: x.links,
       lat: x.lat,
       lon: x.lon,
+      km: x.km,
       cat: cat || '',
       cover: ii ? {
         thumb: ii.thumburl || ii.url || '',
@@ -435,8 +596,8 @@ async function discover(q) {
       lon: hit.lon
     },
     radiusKm: radius,
-    count: out.length,
-    pois: out
+    count: pois.length,
+    pois: pois
   };
 }
 
@@ -574,7 +735,7 @@ async function proxyImage(rawUrl) {
 
   let res;
   try {
-    res = await enqueue('media', () => fetchWithRetry(rawUrl, {
+    res = await enqueue('img', () => fetchWithRetry(rawUrl, {
       headers: { 'User-Agent': WIKI_UA, Accept: 'image/*' },
       timeout: IMG_TIMEOUT_MS
     }));

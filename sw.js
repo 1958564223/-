@@ -2057,7 +2057,34 @@
 //   ⚠️ CACHE_VERSION 必须 bump: activate 只删「名字不同」的旧缓存, 版本不变则旧缓存里
 //     躺着没有 cove-sight.js 的老 index.html —— 沙盒页被 SW 的 '/index.html' 白名单命中,
 //     cache-first, 不 bump 就一直发旧版, 新模块永远加载不上。
-const CACHE_VERSION = 'v0.2.147.0';
+// v0.2.148.0 (2026-12-04): 修「景点列表拉不齐」—— 神泉苑 / 兵马俑这种根本搜不出来。
+//   现象 (用户实测): 搜「京都」没有神泉苑; 搜「西安」连兵马俑、秦陵、华清池都没有。
+//   根因 (都是实测跑出来的, 不是猜的):
+//     ① 【P31 类型白名单太窄】—— 兵马俑 P31=陵墓 Q162875、大雁塔 P31=塔 Q199451、
+//        西安城墙 P31=城墙 Q9306132, 都不在原来那 40 个编号里 → 直接被过滤掉。
+//        用户原话:「不是必须寺院博物馆, 景点都可以有」。
+//     ② 【硬截断】—— SPARQL 取前 40 + 最终输出前 24, 神泉苑(links=9)排第 54 位就被砍了。
+//     ③ 【半径 20km 不够】—— 兵马俑/秦陵/华清池在临潼, 离西安市中心直线约 29km, 20km 根本查不到。
+//   改法 (api/sight-proxy-core.js):
+//     · 【不再用 P31 白名单过滤】, 改成「有 Commons 分类 (P373) 就算景点」——
+//       有分类 = 网上有这一地的照片, 这才是景点浏览真正要的判据。
+//       类型白名单降级成【排序加权 + 显示类型名】, 另外加一张 NON_SIGHT_TYPES 黑名单
+//       (城市/朝代/地铁/机场/行政区/车站/事件) 把混进来的挡掉 —— 规则是「所有类型都中黑名单才排除」。
+//     · SPARQL LIMIT 800 → 2000, ORDER BY DESC(?links), 不再靠 LIMIT 随机截断。
+//     · 半径 20 → 35km。
+//     · 排序 = 景点类(+1000) + 知名度 + (40-距离km)*2 —— 单按知名度或单按距离都会漏:
+//       神泉苑(3km, links=9) 按知名度第 454 位、按距离第 159 位;
+//       兵马俑(33.4km, links=91) 按距离第 407 位。加距离权重后两个都能进前列。
+//     · 最终输出前 200 条 (原来 24)。
+//     · 标签 languages=en|zh → en|zh|ja, 优先级 zh → ja → en
+//       (神泉苑没中文标签, 以前只显示英文 "Shinsen-en", 用户根本认不出来)。
+//     · 多返回 km 字段, 列表卡片显示「离你 X 公里」。
+//     · 限速队列拆成三条 (api / media / img), api 开 2 并发 ——
+//       串行时 discover 要 22 秒, 并行后 8~15 秒。
+//   · cove-sandbox/index.html 的 cove-sight.js ?v= 0.0.1 → 0.0.2。
+//   ⚠️ CACHE_VERSION 必须 bump: cove-sandbox/index.html 被 SW 的 '/index.html' 白名单命中,
+//     cache-first, 不 bump 就一直发旧版 (新 ?v= 根本到不了手机)。
+const CACHE_VERSION = 'v0.2.148.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

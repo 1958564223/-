@@ -251,7 +251,7 @@
       D.sub.appendChild(document.createTextNode('在 '));
       const b = el('b', null, place.display || S.query);
       D.sub.appendChild(b);
-      D.sub.appendChild(document.createTextNode(' 周围找到 ' + S.pois.length + ' 个景点 · 按热度排的'));
+      D.sub.appendChild(document.createTextNode(' 周围找到 ' + S.pois.length + ' 个景点 · 有名气和离你远近一起排'));
     }
 
     S.pois.forEach((p) => {
@@ -284,9 +284,14 @@
       if (p.desc) main.appendChild(el('div', 'cove-sight-card-desc', p.desc));
 
       const meta = el('div', 'cove-sight-card-meta');
-      meta.textContent = p.cat
-        ? ('图集分类：' + p.cat + ' · 热度 ' + p.links)
-        : ('这个景点 Commons 上还没建分类 · 热度 ' + p.links);
+      // 离搜索点多远 —— 用户是冲着「附近」来的, 得让他一眼看出远近
+      let far = '';
+      if (typeof p.km === 'number' && isFinite(p.km)) {
+        far = p.km < 1 ? (Math.round(p.km * 1000) + ' 米') : (p.km.toFixed(1) + ' 公里');
+      }
+      meta.textContent = (far ? ('离你 ' + far) : '')
+        + (p.cat ? (' · 图集：' + p.cat) : ' · Commons 上还没建分类')
+        + ' · 知名度 ' + p.links;
       main.appendChild(meta);
 
       card.appendChild(main);
