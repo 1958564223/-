@@ -248,10 +248,17 @@
     if (D.sub) {
       const place = S.place || {};
       D.sub.innerHTML = '';
-      D.sub.appendChild(document.createTextNode('在 '));
-      const b = el('b', null, place.display || S.query);
-      D.sub.appendChild(b);
-      D.sub.appendChild(document.createTextNode(' 周围找到 ' + S.pois.length + ' 个景点 · 有名气和离你远近一起排'));
+      // 搜的是【具体景点】时 (后端用了地点锚点), 说「在 XX 周围」不准确 ——
+      //   用户找的就是它本身, 改说「XX 附近」。
+      if (place.anchor) {
+        D.sub.appendChild(document.createTextNode('「' + (place.anchor.label || place.display || S.query) + '」附近找到 '));
+      } else {
+        D.sub.appendChild(document.createTextNode('在 '));
+        const b = el('b', null, place.display || S.query);
+        D.sub.appendChild(b);
+        D.sub.appendChild(document.createTextNode(' 周围找到 '));
+      }
+      D.sub.appendChild(document.createTextNode(S.pois.length + ' 个景点 · 有名气和离你远近一起排'));
     }
 
     S.pois.forEach((p) => {

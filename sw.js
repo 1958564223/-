@@ -2103,7 +2103,32 @@
 //     cove-walk-host.js 0.1.7→0.1.8 (在主 index.html 里)。
 //   ⚠️ CACHE_VERSION 必须 bump: 主 index.html 自己不带 ?v=, SW 对它是 cache-first ——
 //     不 bump 就一直发旧 index.html, 宿主那个新 ?v= 根本到不了手机。
-const CACHE_VERSION = 'v0.2.149.0';
+//
+// 2026-12-05 v0.2.150.0 —— 景点搜索的【地点锚点】
+//   · api/sight-proxy-core.js: 用维基条目反查 Wikidata 实体纠正搜索中心点
+//     (搜「清水寺」原来会跑到福冈那个同名清水寺)。
+//   · modules/cove-sight.js: 副标题在用了锚点时改成「「X」附近找到 N 个景点」。
+//   · ?v= bump: cove-sight.js 0.0.2→0.0.3。
+// 2026-12-05 v0.2.151.0 —— 精炼长期记忆时, 观影剧情不再被整段丢掉
+//   · 现象 (用户实测): 影院里看短剧, 每集剧情都好好地导出进长期记忆了,
+//     一进「精炼长期记忆」→ 剧情整段消失, 只剩一句"哪天看了什么什么剧"。
+//   · 根因: 不是数据丢了 —— 剧情原文一条不少地躺在待整合列表里, 是【提示词】按规则主动扔的:
+//     任务句只让模型关注"重要的事件、情绪和决定", 规则 3 还写着"已完成的过往任务/计划不保留痕迹"
+//     → 剧情在它眼里就是"已完成的任务"。所以这修的是规则, 不是去捞数据。
+//   · 改法 (modules/memory-summary.js, summarizeExistingLongTermMemory):
+//     ① 喂给模型之前, 先把观影剧情那条打上【观影剧情】标记 —— 认据是入库时写好的 source
+//        ('cinema_watch_export' / 'cinema_watch_summary'), 老数据没 source 就用正文特征兜底
+//        (抬头"我和用户一起看了《剧名》" / 一条条"第 N 集：""第 N 段：")。
+//        打标记是让模型在长长的记忆列表里一眼认出哪几条是剧情, 不用去猜格式。
+//     ② 提示词加第 7 条「观影剧情铁律 (绝对不许丢弃)」: 必须保留, 日期+剧名写清,
+//        另起一段写成一段浓缩剧情 (主角/关键事件/矛盾怎么解决/结局), 禁止逐集流水账;
+//        多部剧各起一段, 同一部合并, 不重复。
+//     ③ 任务句点名剧情; 规则 6 的字数上限对【观影剧情段】放宽 (剧情是长期记忆的正文, 不是附注)。
+//   · 新增 tests/memory-refine-drama.test.cjs (27 项, 覆盖打标记 + 规则文本 + 语法)。
+//   · ?v= bump: memory-summary.js 0.0.44→0.0.45。
+//   ⚠️ CACHE_VERSION 必须 bump: 主 index.html 自己不带 ?v=, SW 对它是 cache-first ——
+//     不 bump 就一直发旧 index.html, 宿主那个新 ?v= 根本到不了手机。
+const CACHE_VERSION = 'v0.2.151.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

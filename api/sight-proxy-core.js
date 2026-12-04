@@ -30,6 +30,19 @@ const NOMINATIM = 'https://nominatim.openstreetmap.org/search';
 const WDQS = 'https://query.wikidata.org/sparql';
 const WD_API = 'https://www.wikidata.org/w/api.php';
 const CM_API = 'https://commons.wikimedia.org/w/api.php';
+const WIKI_API = 'https://zh.wikipedia.org/w/api.php';
+const WIKI_API_EN = 'https://en.wikipedia.org/w/api.php';
+
+// 【地点锚点】当不了"景点锚点"的类型 —— 城市 / 国家 / 大洲级 (2026-12-05)。
+// ⚠️ Q 编号都是实测核对过的, 别凭印象加:
+//   实测 Q3624078=主權國家/sovereign state、Q6256=国家/country、Q515=城市/city、
+//        Q486972=人類聚居地/human settlement、Q174844=巨型都市、Q250811=副省级市、
+//        Q748149=地级市、Q1065118=市辖区、Q1289426=县、Q3024240=历史上的国家、
+//        Q35657=美国州份、Q1549591=大城市
+const ANCHOR_BLOCK_TYPES = [
+  'Q3624078', 'Q6256', 'Q515', 'Q486972', 'Q174844', 'Q250811',
+  'Q748149', 'Q1549591', 'Q1065118', 'Q1289426', 'Q3024240', 'Q35657'
+];
 
 // 景点类型白名单 —— 只用来【排序加权】和【显示类型名】, 不再用来过滤 (2026-12-04)。
 // 排除与否看 NON_SIGHT_TYPES (黑名单) + 有没有 Commons 分类。
@@ -184,8 +197,8 @@ function jsonResult(statusCode, payload, extraHeaders) {
 // ⚠️ img 必须自己一条队列: 它一次要转发一整屏 (30+ 张) 图, 跟 Commons 的
 //    metadata 查询挤一条队列的话, 图集会拖到十几秒才出 (实测 pending:30)。
 
-const queues = { api: [], media: [], img: [] };
-const state = { apiLast: 0, mediaLast: 0, imgLast: 0, mediaActive: 0, imgActive: 0, apiActive: 0 };
+const queues = { api: [], media: [], img: [], wiki: [] };
+const state = { apiLast: 0, mediaLast: 0, imgLast: 0, wikiLast: 0, mediaActive: 0, imgActive: 0, apiActive: 0, wikiActive: 0 };
 const API_GAP_MS = 600;
 // API 队列并发 2: Wikimedia 的上限是「未认证 <5 次/秒」, 两个 600ms 的槽位
 // 合起来约 3.3 次/秒, 在线内。串行 4 批要 10 秒, 并发 2 一半就够。
@@ -194,6 +207,9 @@ const MEDIA_GAP_MS = 600;
 const MEDIA_MAX_CONCURRENT = 1;
 const IMG_GAP_MS = 300;
 const IMG_MAX_CONCURRENT = 2;
+// wiki 队列 —— 维基百科的检索 (找地点锚点用), 跟 wikidata 不是同一个域名, 单独一条
+const WIKI_GAP_MS = 600;
+const WIKI_MAX_CONCURRENT = 2;
 
 function enqueue(kind, fn) {
   return new Promise((resolve, reject) => {
@@ -244,6 +260,21 @@ function drain(kind) {
       catch (e) { job.reject(e); }
       finally { state.imgActive--; drain('img'); }
     }, wait);
+    return;
+  }
+  if (kind === 'wiki') {
+    if (state.wikiActive >= WIKI_MAX_CONCURRENT) return;
+    const job = queues.wiki.shift();
+    if (!job) return;
+    state.wikiActive++;
+    const wait = Math.max(0, WIKI_GAP_MS - (Date.now() - state.wikiLast));
+    setTimeout(async () => {
+      state.wikiLast = Date.now();
+      try { job.resolve(await job.fn()); }
+      catch (e) { job.reject(e); }
+      finally { state.wikiActive--; drain('wiki'); }
+    }, wait);
+    return;
   }
 }
 
@@ -292,6 +323,8 @@ async function getJson(url, opts) {
 const apiGet = (url) => enqueue('api', () => getJson(url, { timeout: API_TIMEOUT_MS }));
 // Commons 的 imageinfo 走媒体队列 —— 跟 api 队列不同域名, 可以同时打
 const mediaGet = (url) => enqueue('media', () => getJson(url, { timeout: API_TIMEOUT_MS }));
+// 维基百科的检索走 wiki 队列 —— 又一个域名, 也能同时打
+const wikiGet = (url) => enqueue('wiki', () => getJson(url, { timeout: API_TIMEOUT_MS }));
 
 // ---------------------------------------------------------------- 缓存（只活在本实例内存里）
 
@@ -356,6 +389,165 @@ async function geocode(q) {
   return [];
 }
 
+// ---------------------------------------------------------------- 地点锚点
+// ⚠️ 这一整段是为了修一个真缺陷 (2026-12-05 实测撞到的, 用户还没报):
+//   用户搜【一个具体景点名】时, 出来的却是【同名的地方】。
+//   根因: Photon / Nominatim 是【城市级】地理编码, 对景点名只能按字符串相似度排, 排不出知名度。
+//   实测:
+//     · 搜「清水寺」→ Photon 第 1 条是日本福冈县 Miyama 的清水寺, 京都的 Kiyomizu-dera 排第 4
+//       → 景点列表整个变成福冈筑后市的公园 (真跑出来的就是「筑後広域公園」)。
+//     · 搜「埃菲尔铁塔」→ Photon 第 1 条在内蒙古, 巴黎那座连前 3 都进不去。
+//   修法: 用【维基百科的条目】反查 Wikidata 实体, 取它自己的坐标当搜索中心。
+//     维基条目是按知名度排的, 实测:
+//       · 搜「兵马俑」→ 第 1 条就是「秦始皇兵马俑」→ Q47672 (有坐标 + 有 Commons 分类)
+//       · 搜「清水寺」→ 第 1 条就是「清水寺」→ Q221716 (京都那个)
+//     ⚠️ 不能用 wbsearchentities: 最多只给 10 条, 搜中文「兵马俑」全是
+//        「学术文章 / 纪念币 / 细菌」这类噪声, 真正的秦始皇兵马俑根本不在里面 (实测)。
+
+/** 名字归一化: 去空格、去消歧义后缀 (「清水寺 (夷隅市)」→「清水寺」) */
+function normName(s) {
+  return String(s || '')
+    .replace(/\s*\([^)]*\)\s*/g, '')
+    .replace(/[\s　]/g, '')
+    .toLowerCase();
+}
+
+/** 从 wbgetentities 的实体里取坐标 (P625) */
+function entityCoord(e) {
+  const claims = (e && e.claims) || {};
+  for (const s of claims.P625 || []) {
+    const v = s && s.mainsnak && s.mainsnak.datavalue && s.mainsnak.datavalue.value;
+    if (v && typeof v.latitude === 'number' && typeof v.longitude === 'number') {
+      return { lat: v.latitude, lon: v.longitude };
+    }
+  }
+  return null;
+}
+
+/** 取一个属性的所有实体值 (Q 编号) */
+function entityClaimIds(e, prop) {
+  const claims = (e && e.claims) || {};
+  const out = [];
+  for (const s of claims[prop] || []) {
+    const v = s && s.mainsnak && s.mainsnak.datavalue && s.mainsnak.datavalue.value;
+    if (v && v.id && out.indexOf(v.id) < 0) out.push(v.id);
+  }
+  return out;
+}
+
+/** 取一个属性的所有字符串值 (比如 P373 的分类名) */
+function entityClaimStrings(e, prop) {
+  const claims = (e && e.claims) || {};
+  const out = [];
+  for (const s of claims[prop] || []) {
+    const v = s && s.mainsnak && s.mainsnak.datavalue && s.mainsnak.datavalue.value;
+    if (typeof v === 'string' && v && out.indexOf(v) < 0) out.push(v);
+  }
+  return out;
+}
+
+/**
+ * 维基百科检索 → 候选 Wikidata 实体 (带条目标题)。
+ * 用 generator=search + prop=pageprops, 一次拿到排序好的结果和 pageprops.wikibase_item。
+ */
+async function wikiCandidates(q) {
+  const out = [];
+  const seen = {};
+  for (const api of [WIKI_API, WIKI_API_EN]) {
+    try {
+      const url = api + '?action=query&format=json&formatversion=2&generator=search'
+        + '&gsrsearch=' + encodeURIComponent(q) + '&gsrlimit=6&prop=pageprops';
+      const j = await wikiGet(url);
+      const pages = (j.query && j.query.pages) || [];
+      for (const p of pages) {
+        const qid = p && p.pageprops && p.pageprops.wikibase_item;
+        if (!qid || seen[qid]) continue;
+        seen[qid] = 1;
+        out.push({ qid: String(qid), title: String(p.title || '') });
+      }
+    } catch (e) { /* 退下一家 */ }
+  }
+  return out;
+}
+
+/**
+ * 解析出「用户搜的那个景点」—— 返回它的坐标。
+ *
+ * 【当锚点的条件】(宁可不纠, 也不能把城市搜索搞坏):
+ *   ① 有坐标 (P625) + 有 Commons 分类 (P373)
+ *      —— 有分类 = 网上有这一地的照片, 这才是景点浏览真正要的判据;
+ *   ② 类型不能是城市/国家/大洲级 (P30 存在 = 国家级; P31 命中 ANCHOR_BLOCK_TYPES = 城市级)
+ *      —— 那种情况继续用 Photon 的中心点, 行为跟现在一模一样;
+ *   ③ 名字要跟用户搜的对得上 (完全一样 或 互相包含)。
+ */
+async function resolveAnchor(q) {
+  const cands = await wikiCandidates(q);
+  if (!cands.length) return null;
+
+  let ents = {};
+  try {
+    const e = await apiGet(WD_API + '?action=wbgetentities&ids=' + cands.map((c) => c.qid).join('|')
+      + '&props=labels|claims&languages=zh|en|ja&format=json');
+    ents = e.entities || {};
+  } catch (err) { return null; }
+
+  const nq = normName(q);
+
+  // 【两轮匹配】
+  //   第一轮只认【完全一样】的; 这一轮里没有合格的, 第二轮才放宽到【互相包含】。
+  //   为什么不能一轮搞定 (实测):
+  //     · 搜「故宫」→ 候选里有「沈阳故宫」「明故宫」「國立故宮博物院」「故宫博物院」,
+  //       全是"包含"关系, 坐标分别在沈阳/南京/台湾 —— 一轮混着比会挑错。
+  //       完全一样的那个 (Q80290, 北京) 才是用户要找的。
+  //     · 搜「日本」→ 候选里有「日語」(ja 标签是「日本語」, 里面含「日本」两个字)
+  //       → 所以【日文标签只认完全一样】, 不做包含匹配。
+  for (const strict of [true, false]) {
+    let best = null;
+    let bestScore = 0;
+
+    for (const c of cands) {
+      const e = ents[c.qid] || {};
+      // ① 有坐标 + 有 Commons 分类
+      const coord = entityCoord(e);
+      if (!coord) continue;
+      const cats = entityClaimStrings(e, 'P373');
+      if (!cats.length) continue;
+      // ② 不能是国家级 (P30 = 所在大洲) 也不能是城市级
+      if (entityClaimIds(e, 'P30').length) continue;
+      const types = entityClaimIds(e, 'P31');
+      if (types.some((t) => ANCHOR_BLOCK_TYPES.indexOf(t) >= 0)) continue;
+      // ②-b 必须真的是【一个地方】—— 有 P131 (位于某个行政实体)。
+      //   实测: 政党 (日本維新會)、语言 (日語)、电视台 (日本電視台)、广播协会、
+      //   战争 (中国抗日战争) 【全都没有 P131】, 但它们都有坐标、也都有 Commons 分类,
+      //   光靠"有坐标+有分类"会把它们放进来 (实测搜「日本」就被「日本語」带偏过)。
+      //   真正的景点 (清水寺 / 兵马俑 / 故宫 / 埃菲尔铁塔 / 神泉苑) 都有 P131。
+      if (!entityClaimIds(e, 'P131').length) continue;
+      // ③ 名字要对得上
+      const labs = e.labels || {};
+      const looseNames = [normName(c.title), labs.zh ? normName(labs.zh.value) : '', labs.en ? normName(labs.en.value) : '']
+        .filter(Boolean);
+      const jaName = labs.ja ? normName(labs.ja.value) : '';
+      let score = 0;
+      if (strict) {
+        if (looseNames.some((n) => n === nq)) score = 200;
+        else if (jaName && jaName === nq) score = 200;
+      } else {
+        if (looseNames.some((n) => n.indexOf(nq) >= 0 || nq.indexOf(n) >= 0)) score = 80;
+        else if (jaName && jaName === nq) score = 200;
+      }
+      if (!score) continue;
+      score += Math.min(cats.length, 3) * 5;
+      if (score > bestScore) {
+        bestScore = score;
+        const label = (labs.zh && labs.zh.value) || (labs.ja && labs.ja.value) || (labs.en && labs.en.value) || c.title;
+        best = { id: c.qid, lat: coord.lat, lon: coord.lon, label: label, cat: cats[0], score: score };
+      }
+    }
+    if (best) return best;
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------- 动态发现
 
 function sparql(lat, lon, radius) {
@@ -414,11 +606,35 @@ async function discover(q) {
   const DBG = !!process.env.SIGHT_DEBUG;
   const T0 = Date.now();
   const mark = (label) => { if (DBG) console.error('[sight] ' + label + ' +' + (Date.now() - T0) + 'ms'); };
-  const hits = await geocode(q);
-  mark('geocode');
-  if (!hits.length) return { ok: false, error: 'geocode-failed', q: q };
+  const hitsP = geocode(q);
+  // 锚点解析跟地理编码【同时】跑 —— 两边互不依赖, 并行不额外加时间
+  const anchorP = resolveAnchor(q);
+  const hits = await hitsP;
+  const anchor = await anchorP;
+  mark('geocode+锚点');
+  if (!hits.length && !anchor) return { ok: false, error: 'geocode-failed', q: q };
 
-  const hit = hits[0];
+  let hit = hits[0] || null;
+  if (anchor) {
+    if (!hit) {
+      // 地理编码没结果, 只有锚点 → 直接拿锚点当中心
+      hit = { lat: anchor.lat, lon: anchor.lon, display_name: anchor.label, country: '', source: 'wikidata-anchor' };
+    } else {
+      // ⚠️ 只有当锚点跟地理编码【差了 20km 以上】才纠正中心点 ——
+      //   差得远 = 地理编码找的是【同名的地方】(实测「清水寺」→ 福冈那个, 差 500km);
+      //   差得近 = 说的就是同一个地方, 保持现在的中心点, 已验证过的结果一个都不动。
+      const gap = distanceKm(hit.lat, hit.lon, anchor.lat, anchor.lon);
+      if (gap !== null && gap > 20) {
+        hit = {
+          lat: anchor.lat, lon: anchor.lon,
+          display_name: anchor.label,
+          country: hit.country || '',
+          source: 'wikidata-anchor'
+        };
+      }
+    }
+  }
+  if (!hit) return { ok: false, error: 'geocode-failed', q: q };
   // 半径 35km (2026-12-04): 20km 漏掉了西安的兵马俑/秦陵/华清池 ——
   // 它们在临潼, 离西安市中心直线约 29km, 20km 半径【根本查不到】, 用户实测报的。
   // Photon / Nominatim 对中文地名的 type 判断都不可靠 (实测「京都」被判成 house/railway),
@@ -589,11 +805,17 @@ async function discover(q) {
     ok: true,
     q: q,
     place: {
-      name: String(hit.display_name || q).split(' · ')[0] || q,
+      // 找到了锚点就用锚点的名字 (搜「故宫」时显示「故宫」, 而不是英文的
+      // "Forbidden City · Beijing · China")
+      name: anchor ? anchor.label : (String(hit.display_name || q).split(' · ')[0] || q),
       display: hit.display_name || q,
       country: hit.country || '',
       lat: hit.lat,
-      lon: hit.lon
+      lon: hit.lon,
+      // 中心点到底是哪儿来的 —— 'wikidata-anchor' = 被锚点纠正过, 其余是地理编码
+      source: hit.source || 'photon',
+      // 有锚点就告诉前端一声 —— 「在 X 周围」改成「X 附近」更贴切
+      anchor: anchor ? { id: anchor.id, label: anchor.label } : null
     },
     radiusKm: radius,
     count: pois.length,
