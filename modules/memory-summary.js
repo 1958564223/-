@@ -3353,7 +3353,29 @@ async function summarizeExistingLongTermMemory(chatId) {
     year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', hour12: false
   });
-  const memoryContent = memoriesToRefine.map(mem => `- [${formatMemoryDate(mem.timestamp)}] ${mem.content}`).join('\n');
+  // 🔴 2026-12-05: 观影剧情记忆【先打标记】, 再喂给模型。
+  //   背景 (用户实测): 影院里看短剧, 每集剧情都好好地导出进长期记忆了,
+  //   一进「精炼长期记忆」, 剧情整段被丢掉 —— 只剩一句"哪天看了什么什么剧"。
+  //   根因: 精炼提示词只按"重要事件/情绪/决定"筛 (第 3 条还写着"已完成的过往任务不保留痕迹"),
+  //   而剧情在它眼里就是"已完成的任务" → 筛掉了。剧情原文其实【一条没少】地躺在待整合列表里,
+  //   是模型按规则主动扔的 —— 所以这里【不是去捞数据, 是去改规则】。
+  //   打标记 (【观影剧情】) 是为了让模型在长长的记忆列表里一眼认出哪几条是剧情,
+  //   不用去猜"第 N 集："这种格式 —— 老数据没有 source 字段, 正文特征才是兜底判据。
+  const isCinemaPlotMemory = (mem) => {
+    if (!mem || typeof mem !== 'object') return false;
+    // 入库时就写好了的可靠依据 (modules/cinema-room.js: 'cinema_watch_export' / 'cinema_watch_summary')
+    const src = String(mem.source || '');
+    if (src.indexOf('cinema') === 0) return true;
+    // 老数据没有 source → 靠正文特征认 (影院导出的格式: 抬头 + 一条条"第 N 集/段：")
+    const content = String(mem.content || '');
+    return /一起看了《|下面是看过的剧情|第\s*\d+\s*[集段][：:]/.test(content);
+  };
+  const memoryContent = memoriesToRefine.map(mem => {
+    const stamp = `[${formatMemoryDate(mem.timestamp)}]`;
+    return isCinemaPlotMemory(mem)
+      ? `- 【观影剧情】${stamp} ${mem.content}`
+      : `- ${stamp} ${mem.content}`;
+  }).join('\n');
   const userNickname = targetChatForRefine.settings.myNickname || (state.qzoneSettings.nickname || '用户');
 
 
@@ -3389,7 +3411,7 @@ async function summarizeExistingLongTermMemory(chatId) {
   const systemPrompt = `
 ${summarySettingContext}
 # 任务
-以第一人称"我"的视角，梳理你和"${userNickname}"的所有长期记忆，整合成一段连贯、客观的核心记忆摘要。按日期分条整理，每天的事单独写。专注于重要的事件、情绪和决定。
+以第一人称"我"的视角，梳理你和"${userNickname}"的所有长期记忆，整合成一段连贯、客观的核心记忆摘要。按日期分条整理，每天的事单独写。专注于重要的事件、情绪和决定，以及【一起看过的剧/电影的剧情】（如果记忆里有的话）——后者不许整段丢掉，但必须压缩成一段浓缩剧情，不许照抄原文（见规则 7）。
 
 ${timeHeader}
 
@@ -3405,7 +3427,16 @@ ${timeHeader}
 
 5. 跨天的连续事件按日期分别记录，并在当天内容中标注"接上日"或"续前日"
 
-6. 总字数控制在 ${wordCount} 字左右
+6. 总字数控制在 ${wordCount} 字左右（【观影剧情段】例外：每部剧单独一段，不超过 500 字，单独算，不占上面的额度）
+
+7. **【观影剧情铁律 (不许整段丢掉, 但必须压缩)】**: 凡是带【观影剧情】标记的条目，或者正文能看出是看剧/看电影记录的（开头像"我和用户一起看了《剧名》"，或者是"第 N 集："/"第 N 段："这样一条条排下来的剧情），这些是【我们看过的剧/电影的剧情】，必须这么处理：
+   - **不许整段丢掉或清空** —— 也就是不能只剩"哪天看了什么什么剧"一句话就完事。但【不等于照抄原文】：剧情一定要【压缩】，不许把每集原文搬进总结里；
+   - 每部剧**另起一段**：先写清日期 + 剧名（例："2026/12/5 我们一起看了《XXX》"），再用一段连贯的话把剧情浓缩出来 —— 主角是谁、遇到什么关键事件、矛盾怎么解决的、最后结局如何；
+   - **必须压缩成一段话**：禁止逐集流水账（不要写成"第1集…第2集…"），不许拆成一条条要点，也不许把每集内容原样堆上去；
+   - 每部剧**不超过 500 字** —— 抓主线和关键转折，支线、次要配角、次要场景能省就省；
+   - 多部剧就每部各一段，各自放回对应的日期下面；同一部剧分散在好几条记忆里的，合并成一段，不要重复；
+   - 这段浓缩剧情**不适用**第 3 条"已完成的过往任务/计划不保留痕迹" —— 剧情是长期记忆的正文，不是附注；
+   - **如果这批记忆里根本没有剧情**，就当这条规则不存在 —— 不要提观影、不要提看了什么剧、不要硬编一段出来。
 
 8. 输出格式：{"summary": "这里写总结内容"}
 
