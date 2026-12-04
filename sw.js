@@ -2049,7 +2049,15 @@
 //     新 App 从没传过图 → 永远没有槽位; 而且循环里 `url !== undefined` 又把没传图的筛掉。
 //     现在键从页面上真实的 icon-img-* 取, 并允许空图 (给它一个"未传图"的空格子)。
 //     index.html 的 ?v= 0.0.89 → 0.0.90。
-const CACHE_VERSION = 'v0.2.146.0';
+// v0.2.147.0 (2026-12-04): 旅行社第二阶段 —— 景点浏览 (景点列表 / 图集 / 单图 + 让 AI 看看)。
+//   · 新增 modules/cove-sight.js + modules/cove-sight.css 两个新文件 → 必须进 URLS_TO_CACHE,
+//     不进的话断网时点「旅行社」进景点页会白屏 (跟 2026-12-01 沙盒那次一样的坑)。
+//   · cove-sandbox/index.html 加了三个 section + 两个 script/link 标签,
+//     cove-sandbox.js 的 ?v= 0.2.0 → 0.2.1。
+//   ⚠️ CACHE_VERSION 必须 bump: activate 只删「名字不同」的旧缓存, 版本不变则旧缓存里
+//     躺着没有 cove-sight.js 的老 index.html —— 沙盒页被 SW 的 '/index.html' 白名单命中,
+//     cache-first, 不 bump 就一直发旧版, 新模块永远加载不上。
+const CACHE_VERSION = 'v0.2.147.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
@@ -2170,6 +2178,10 @@ const URLS_TO_CACHE = [
   './cove-sandbox/index.html',
   './modules/cove-sandbox.js',
   './modules/cove-sandbox.css',
+  // v0.2.147.0 (2026-12-04): 景点浏览新模块 (景点列表 / 图集 / 单图 + 让 AI 看看)。
+  //   不预缓存的话, 断网时点「旅行社」→ 景点页会白屏。
+  './modules/cove-sight.js',
+  './modules/cove-sight.css',
   './modules/cove-walk-sprite-store.js',
   './modules/cove-walk-host.js',
   './modules/cove-walk-host.css',
@@ -2322,6 +2334,10 @@ self.addEventListener('fetch', event => {
      //   assets/cove-walk/ 不带 ?v= → cache-first, 第一次拉过之后就一直命中。
      url.includes('/modules/cove-sandbox.js') ||
      url.includes('/modules/cove-sandbox.css') ||
+     // v0.2.147.0: 景点浏览 (2026-12-04)。带 ?v= → network-first, 改了立刻生效;
+     //   断网回落到预缓存那份。
+     url.includes('/modules/cove-sight.js') ||
+     url.includes('/modules/cove-sight.css') ||
      url.includes('/modules/cove-walk-sprite-store.js') ||
      url.includes('/modules/cove-walk-host.js') ||
      url.includes('/modules/cove-walk-host.css') ||

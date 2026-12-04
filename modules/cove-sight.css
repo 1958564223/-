@@ -1,0 +1,356 @@
+/* ============================================================================
+ * 云中漫步 · 景点浏览样式 (2026-12-04)
+ * ----------------------------------------------------------------------------
+ * 三屏: 景点列表 / 图集(分类树 + 图片网格) / 单图放大 + 让 AI 看看。
+ *
+ * 配色沿用 cove-sandbox.css 的黄昏紫蓝 + 暖金 (变量直接用, 不另起一套):
+ *   --cove-gold / --cove-ink / --cove-glass / --cove-text / --cove-line
+ *
+ * 布局全部按【手机竖屏】来写 —— 这是个 PWA, 主要在手机上用。
+ * ========================================================================== */
+
+/* 三屏共用: .cove-screen 已经在 cove-sandbox.css 里定义好了
+   (position:fixed + inset:0 + 非当前屏 display:none), 这里只补底色。 */
+.cove-sight-screen {
+  background: #0e0b18;
+  /* 自己滚, 不跟 body 一起滚 */
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* 顶栏: 跟街景页那个 .cove-top 长得一样, 但位置要固定住 (列表要能滚) */
+.cove-sight-top {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: calc(10px + var(--cove-safe-top)) 10px 10px;
+  background: linear-gradient(180deg, rgba(14, 11, 24, .96) 60%, rgba(14, 11, 24, 0));
+}
+
+/* 标题: 跟街景页的 .cove-place-label 同一套, 但这里左对齐更好认 */
+.cove-sight-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  color: var(--cove-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 「看看周围实景」—— 景点浏览是主流程, 街景退成备用入口 */
+.cove-sight-street-btn {
+  flex: 0 0 auto;
+  border: 1px solid rgba(255, 232, 190, .34);
+  background: rgba(255, 212, 138, .14);
+  color: var(--cove-gold);
+  border-radius: 999px;
+  padding: 7px 13px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.cove-sight-street-btn:active { transform: scale(.95); }
+.cove-sight-street-btn[disabled] { opacity: .45; }
+
+/* ---------- 副标题 (地点全名 / 数量) ---------- */
+.cove-sight-sub {
+  padding: 0 14px 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: rgba(253, 243, 227, .62);
+}
+.cove-sight-sub b { color: var(--cove-gold); font-weight: 600; }
+
+/* ---------- 景点列表 ---------- */
+.cove-sight-list {
+  padding: 0 12px calc(24px + var(--cove-safe-bottom));
+}
+
+.cove-sight-card {
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  width: 100%;
+  margin-bottom: 9px;
+  padding: 9px;
+  border: 1px solid rgba(255, 232, 190, .16);
+  border-radius: 15px;
+  background: rgba(28, 22, 48, .5);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.cove-sight-card:active { transform: scale(.985); }
+.cove-sight-card.has-no-cat { opacity: .62; }
+
+.cove-sight-thumb {
+  flex: 0 0 auto;
+  width: 74px;
+  height: 74px;
+  border-radius: 11px;
+  object-fit: cover;
+  background: rgba(255, 255, 255, .06);
+  display: block;
+}
+.cove-sight-thumb-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  color: rgba(255, 232, 190, .3);
+}
+
+.cove-sight-card-main { flex: 1 1 auto; min-width: 0; }
+
+.cove-sight-card-title {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--cove-text);
+}
+.cove-sight-card-title span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cove-sight-type {
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-weight: 500;
+  padding: 1px 7px;
+  border-radius: 999px;
+  color: #6a4a1c;
+  background: rgba(255, 212, 138, .85);
+}
+
+.cove-sight-card-desc {
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: rgba(253, 243, 227, .6);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.cove-sight-card-meta {
+  margin-top: 4px;
+  font-size: 11px;
+  color: rgba(253, 243, 227, .42);
+}
+
+/* ---------- 分类条 (子分类分片) ---------- */
+.cove-sight-cats {
+  display: flex;
+  gap: 7px;
+  overflow-x: auto;
+  padding: 2px 12px 10px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.cove-sight-cats::-webkit-scrollbar { display: none; }
+
+.cove-sight-cat {
+  flex: 0 0 auto;
+  max-width: 62vw;
+  border: 1px solid rgba(255, 232, 190, .2);
+  background: rgba(255, 255, 255, .05);
+  color: rgba(253, 243, 227, .82);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.cove-sight-cat b {
+  margin-left: 5px;
+  font-weight: 600;
+  color: var(--cove-gold);
+}
+.cove-sight-cat.is-on {
+  background: linear-gradient(135deg, #ffe2a8, var(--cove-gold-deep));
+  border-color: transparent;
+  color: #35240c;
+}
+.cove-sight-cat.is-on b { color: #6a4a1c; }
+
+/* ---------- 图片网格 ---------- */
+.cove-sight-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  padding: 0 8px calc(24px + var(--cove-safe-bottom));
+}
+@media (min-width: 520px) {
+  .cove-sight-grid { grid-template-columns: repeat(4, 1fr); }
+}
+
+.cove-sight-cell {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  border-radius: 8px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, .05);
+  cursor: pointer;
+}
+.cove-sight-cell img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.cove-sight-cell:active { opacity: .82; }
+.cove-sight-cell.is-bad {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  color: rgba(253, 243, 227, .35);
+  text-align: center;
+  padding: 4px;
+}
+
+/* ---------- 状态行 ---------- */
+.cove-sight-status {
+  padding: 8px 14px calc(16px + var(--cove-safe-bottom));
+  font-size: 12px;
+  line-height: 1.6;
+  color: rgba(253, 243, 227, .6);
+  text-align: center;
+}
+.cove-sight-status.is-error { color: #ffb4a2; }
+
+/* ============================ 单图页 ============================ */
+.cove-sight-view-screen {
+  display: none;
+}
+.cove-sight-view-screen.is-active { display: flex; flex-direction: column; }
+
+.cove-sight-view-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 0 10px 10px;
+}
+
+.cove-sight-view-img {
+  width: 100%;
+  max-height: 62vh;
+  object-fit: contain;
+  display: block;
+  margin: 0 auto;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .04);
+}
+
+.cove-sight-view-meta {
+  margin-top: 10px;
+  padding: 11px 13px;
+  border-radius: 13px;
+  background: rgba(28, 22, 48, .55);
+  border: 1px solid rgba(255, 232, 190, .16);
+  font-size: 12px;
+  line-height: 1.75;
+  color: rgba(253, 243, 227, .78);
+  word-break: break-word;
+}
+.cove-sight-view-meta .k { color: rgba(253, 243, 227, .45); margin-right: 5px; }
+.cove-sight-view-meta .t { color: var(--cove-text); font-weight: 600; }
+.cove-sight-view-meta a { color: var(--cove-gold); }
+.cove-sight-view-meta .lic { color: #9fd8a0; }
+
+/* ---------- 底部: 让 AI 看看 ---------- */
+.cove-sight-ask {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 9px 11px calc(11px + var(--cove-safe-bottom));
+  background: rgba(14, 11, 24, .92);
+  border-top: 1px solid rgba(255, 232, 190, .14);
+}
+
+.cove-sight-ask input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 40px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 232, 190, .24);
+  outline: none;
+  background: rgba(255, 255, 255, .07);
+  color: var(--cove-text);
+  /* ⚠️ 必须 ≥16px —— 小于 16px 时 iOS Safari 聚焦会自动放大整页, 且复原不了。
+     跟 cove-sandbox.css 里那个输入框同一个坑。 */
+  font-size: 16px;
+}
+.cove-sight-ask input::placeholder { color: rgba(253, 243, 227, .38); }
+
+.cove-sight-ask-btn {
+  flex: 0 0 auto;
+  height: 40px;
+  padding: 0 17px;
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #ffe2a8, var(--cove-gold-deep));
+  color: #35240c;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.cove-sight-ask-btn:active { transform: scale(.95); }
+.cove-sight-ask-btn[disabled] { opacity: .55; }
+
+/* ---------- AI 的回答 ---------- */
+/* 在输入框上面 (跟影院/读书屋一个顺序) —— 回答贴底容易被屏幕边缘切掉 */
+.cove-sight-answer {
+  flex: 0 0 auto;
+  max-height: 26vh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 0 11px 8px;
+  font-size: 13px;
+  line-height: 1.75;
+  color: var(--cove-text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.cove-sight-answer:empty { display: none; }
+.cove-sight-answer.is-loading { color: rgba(253, 243, 227, .6); }
+.cove-sight-answer.is-error { color: #ffb4a2; }
+
+/* ---------- 悬浮球 / 桌宠 的让位 ----------
+   companion-layer 的悬浮球默认在【左上】(left:12px, top:120px) —— 在码头和街景页没事,
+   但景点这三屏左上角就是第一张卡片/第一张照片, 正好被它压住。
+   → 进景点屏时由 cove-sight.js 把它挪到左下角并缩小半透明; 离开时挪回去。
+   (位置用 inline style 改, 不用 CSS !important —— 这样用户还是能拖它。) */
+#cx-ball.cx-ball-small {
+  width: 40px;
+  height: 40px;
+  opacity: .5;
+}
+#cx-ball.cx-ball-small svg { width: 19px; height: 19px; }
+
+/* 单图页: 整屏就是这张照片 + 一句问话, 悬浮球和桌宠都让位 */
+body.cove-sight-viewing #cx-ball,
+body.cove-sight-viewing #cx-pet { display: none; }
+
+/* ---------- 空状态 ---------- */
+.cove-sight-empty {
+  padding: 40px 24px;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.9;
+  color: rgba(253, 243, 227, .55);
+}

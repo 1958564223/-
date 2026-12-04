@@ -163,6 +163,23 @@
     return NETLIFY_PROXY;
   }
 
+  /**
+   * 同源代理的通用拼法 (2026-12-04)。
+   * 别的模块 (景点浏览) 走【同一套 hostname 规则】挑自己的那条路:
+   *   Vercel  → /api/<name>-proxy
+   *   Netlify → /.netlify/functions/<name>-proxy
+   * 本地 (localhost / 127.0.0.1) 走 Vercel 那条 —— 本地没起 Netlify dev。
+   */
+  function proxyEndpointFor(name) {
+    let vercel = false;
+    try {
+      const host = String(window.location.hostname || '').toLowerCase();
+      vercel = host.endsWith('.vercel.app') || host === 'vercel.app' ||
+               host === 'localhost' || host === '127.0.0.1';
+    } catch (e) { /* ignore */ }
+    return (vercel ? '/api/' : '/.netlify/functions/') + name + '-proxy';
+  }
+
   async function api(action, params) {
     const url = new URL(proxyEndpoint(), window.location.origin);
     url.searchParams.set('action', action);
@@ -207,7 +224,9 @@
 
   function toast(msg, isError) {
     if (S.screen === 'deck') setDeckStatus(msg, isError);
-    else setStreetStatus(msg, isError);
+    else if (S.screen === 'sight' && window.CoveSight && window.CoveSight.status) {
+      window.CoveSight.status(msg, isError);
+    } else setStreetStatus(msg, isError);
   }
 
   /**
@@ -855,6 +874,15 @@
     setStreetStatus(s);
   }
 
+  /**
+   * 搜地点 (2026-12-04 改成两条路)。
+   *
+   * ① 景点浏览 (新): 搜到景点直接进景点页 → 翻它的全部照片 → 让 AI 看看。
+   * ② 街景 (旧): 景点页右上角「看看周围实景」才走它 —— 街景退成备用入口。
+   *
+   * 景点浏览失败不报错, 直接退回街景 —— 景点那套依赖 Wikimedia, 国内偶尔抽风,
+   * 不该因为它把整个「出发」按钮搞死。
+   */
   async function searchPlace(rawText) {
     const q = String(rawText || '').trim();
     if (!q) { setDeckStatus('先写一个地名，比如「巴黎 凯旋门」。', true); return; }
@@ -862,119 +890,143 @@
     S.busy = true;
     setDeckStatus('正在找「' + q + '」……');
     try {
-      const res = await api('geocode', { q: q });
-      const hits = res.results || [];
-      if (!hits.length) { setDeckStatus('没找到「' + q + '」，换个说法试试。', true); return; }
-
-      // 【先试 Mapillary 真 360】成功就整条走新引擎（球面转头 + 沿站走）；
-      // 这个地点没有全景 → 返回 false, 继续下面的老 KartaView 流程。
-      if (window.CovePanoStreet && await window.CovePanoStreet.search(hits, q)) return;
-
-      // ⚠️ 地理编码只回一条的时候, 落点稍微偏一点就变成「这地方没图」。
-      //   后端现在给 6 个候选, 挨个试, 哪个点有数据就用哪个。
-      const probes = hits.slice(0, 5)
-        .map((h) => ({ h: h, lat: num(h.lat), lng: num(h.lon) }))
-        .filter((x) => x.lat !== null && x.lng !== null);
-      if (!probes.length) { setDeckStatus('这个地点没有坐标。', true); return; }
-
-      const found = await Promise.all(probes.map(async (p) => {
+      if (window.CoveSight) {
         try {
-          const r = await api('photos', { lat: p.lat, lng: p.lng, radius: RADIUS });
-          return { p: p, photos: r.data || [] };
-        } catch (e) { return { p: p, photos: [] }; }
-      }));
-      let best = found.filter((f) => f.photos.length).sort((a, b) => b.photos.length - a.photos.length)[0];
-
-      // 所有候选中心点都没数据 → 对第一个候选做偏移扫描
-      if (!best) {
-        // ⚠️ probes 的元素是 { h, lat, lng } —— 这里以前写成 probes[0].p.lat,
-        //    p 根本不存在, 于是"这地方没街景"会变成一句 TypeError 糊在用户脸上。
-        const extra = await fetchNearby(probes[0].lat, probes[0].lng);
-        if (extra.length) best = { p: probes[0], photos: extra };
-      }
-      if (!best) {
-        const tried = probes.slice(0, 3)
-          .map((p) => String(p.h.display_name || '').split(' · ').slice(0, 2).join(' · '));
-        setDeckStatus('「' + q + '」这附近没有街景照片。'
-          + (tried.length ? '（试过：' + tried.join(' / ') + '）' : '')
-          + '换个更具体的名字试试 —— 比如带个景点名。', true);
-        return;
-      }
-
-      const hit = best.p.h;
-      const lat = best.p.lat;
-      const lng = best.p.lng;
-      const shortName = shortPlaceName(hit.display_name, q);
-      S.place = {
-        name: shortName,
-        display: shortName,
-        brief: String(shortName).split(' · ')[0] || shortName,
-        full: hit.display_name || q,
-        country: (hit.address && hit.address.country) || '',
-        lat: lat,
-        lng: lng
-      };
-      S.anchor = { lat: lat, lng: lng };
-      S.viewHeading = 0;
-      S.current = null;
-      S.failedVariants = {};
-      S.photos = best.photos;
-      S.route = {
-        seqId: null, frames: [], idx: 0, nextPage: 2, done: false,
-        loading: false, cache: {}, dirs: [], walked: 0
-      };
-      showCard(false);
-      enterStreet();
-
-      const dirs = buildDirections(S.photos, lat, lng);
-      S.route.dirs = dirs;
-      if (!dirs.length) {
-        setStreetStatus(S.photos.length
-          ? '这附近的照片都调不出画面，换个地方试试。'
-          : '这里没有可走的路线。换个地方试试。', true);
-        return;
-      }
-      setStreetStatus('正在把这条街的路铺开……');
-      // ⚠️ 序列的分页顺序是乱的, 有的序列光第一页拼不出连续段。
-      //   所以把最近几条候选的种子页【并行】拉回来, 挑一条真能走的。
-      //   实测: 东京站 10 条候选全部一步到位; 巴黎凯旋门 17 条里 8 条一步到位。
-      const cands = dirs.slice(0, 6);
-      await Promise.all(cands.map((d) => {
-        const page = (d.si !== null && d.si !== undefined) ? Math.floor(d.si / 100) + 1 : 1;
-        return pullPage(d.seqId, page);
-      }));
-      let chosen = null;
-      cands.forEach((d) => {
-        const run = pickRun(routeEntry(d.seqId), lat, lng, 6);
-        if (!run) return;
-        // 优先选【能走得长】的那条, 其次才看离落点近不近。
-        // (只按距离挑的话, 会挑到 78 帧的短序列, 而不是 100 帧的长街)
-        const score = run.len - Math.min(run.dist, 2000) / 50;
-        if (!chosen || score > chosen.score) chosen = { d: d, run: run, score: score };
-      });
-      if (!chosen) {
-        // 一条都接不起来 → 给最近的两条再各补两页 (乱序序列常常补完就通了)
-        for (const d of cands.slice(0, 2)) {
-          const page = (d.si !== null && d.si !== undefined) ? Math.floor(d.si / 100) + 1 : 1;
-          await pullPage(d.seqId, page + 1);
-          await pullPage(d.seqId, page + 2);
-          const run = pickRun(routeEntry(d.seqId), lat, lng, 6);
-          if (run && (!chosen || run.dist < chosen.run.dist)) chosen = { d: d, run: run };
+          const opened = await window.CoveSight.open(q, { onStreet: streetFromSight });
+          if (opened) { setDeckStatus(''); return; }
+        } catch (e) {
+          console.warn('[CoveWalk] 景点浏览失败, 退回街景', e);
         }
       }
-      if (!chosen) {
-        setStreetStatus('这附近拍的照片接不成一条路，换个地方试试。', true);
-        return;
-      }
-      await loadRoute(chosen.d.seqId, {
-        si: chosen.d.si, lat: num(chosen.d.photo.lat), lng: num(chosen.d.photo.lng)
-      });
-      updateRouteStatus();
+      await startStreet(q);
     } catch (e) {
       setDeckStatus('找地点失败：' + ((e && e.message) || e), true);
     } finally {
       S.busy = false;
     }
+  }
+
+  /** 景点页右上角「看看周围实景」→ 回到街景流程 */
+  async function streetFromSight(q) {
+    if (S.busy) return;
+    S.busy = true;
+    try {
+      await startStreet(q);
+    } finally {
+      S.busy = false;
+    }
+  }
+
+  /** 街景流程 (原来的 searchPlace 主体) */
+  async function startStreet(q) {
+    const res = await api('geocode', { q: q });
+    const hits = res.results || [];
+    if (!hits.length) { toast('没找到「' + q + '」，换个说法试试。', true); return; }
+
+    // 【先试 Mapillary 真 360】成功就整条走新引擎（球面转头 + 沿站走）；
+    // 这个地点没有全景 → 返回 false, 继续下面的老 KartaView 流程。
+    if (window.CovePanoStreet && await window.CovePanoStreet.search(hits, q)) return;
+
+    // ⚠️ 地理编码只回一条的时候, 落点稍微偏一点就变成「这地方没图」。
+    //   后端现在给 6 个候选, 挨个试, 哪个点有数据就用哪个。
+    const probes = hits.slice(0, 5)
+      .map((h) => ({ h: h, lat: num(h.lat), lng: num(h.lon) }))
+      .filter((x) => x.lat !== null && x.lng !== null);
+    if (!probes.length) { toast('这个地点没有坐标。', true); return; }
+
+    const found = await Promise.all(probes.map(async (p) => {
+      try {
+        const r = await api('photos', { lat: p.lat, lng: p.lng, radius: RADIUS });
+        return { p: p, photos: r.data || [] };
+      } catch (e) { return { p: p, photos: [] }; }
+    }));
+    let best = found.filter((f) => f.photos.length).sort((a, b) => b.photos.length - a.photos.length)[0];
+
+    // 所有候选中心点都没数据 → 对第一个候选做偏移扫描
+    if (!best) {
+      // ⚠️ probes 的元素是 { h, lat, lng } —— 这里以前写成 probes[0].p.lat,
+      //    p 根本不存在, 于是"这地方没街景"会变成一句 TypeError 糊在用户脸上。
+      const extra = await fetchNearby(probes[0].lat, probes[0].lng);
+      if (extra.length) best = { p: probes[0], photos: extra };
+    }
+    if (!best) {
+      const tried = probes.slice(0, 3)
+        .map((p) => String(p.h.display_name || '').split(' · ').slice(0, 2).join(' · '));
+      toast('「' + q + '」这附近没有街景照片。'
+        + (tried.length ? '（试过：' + tried.join(' / ') + '）' : '')
+        + '换个更具体的名字试试 —— 比如带个景点名。', true);
+      return;
+    }
+
+    const hit = best.p.h;
+    const lat = best.p.lat;
+    const lng = best.p.lng;
+    const shortName = shortPlaceName(hit.display_name, q);
+    S.place = {
+      name: shortName,
+      display: shortName,
+      brief: String(shortName).split(' · ')[0] || shortName,
+      full: hit.display_name || q,
+      country: (hit.address && hit.address.country) || '',
+      lat: lat,
+      lng: lng
+    };
+    S.anchor = { lat: lat, lng: lng };
+    S.viewHeading = 0;
+    S.current = null;
+    S.failedVariants = {};
+    S.photos = best.photos;
+    S.route = {
+      seqId: null, frames: [], idx: 0, nextPage: 2, done: false,
+      loading: false, cache: {}, dirs: [], walked: 0
+    };
+    showCard(false);
+    enterStreet();
+
+    const dirs = buildDirections(S.photos, lat, lng);
+    S.route.dirs = dirs;
+    if (!dirs.length) {
+      setStreetStatus(S.photos.length
+        ? '这附近的照片都调不出画面，换个地方试试。'
+        : '这里没有可走的路线。换个地方试试。', true);
+      return;
+    }
+    setStreetStatus('正在把这条街的路铺开……');
+    // ⚠️ 序列的分页顺序是乱的, 有的序列光第一页拼不出连续段。
+    //   所以把最近几条候选的种子页【并行】拉回来, 挑一条真能走的。
+    //   实测: 东京站 10 条候选全部一步到位; 巴黎凯旋门 17 条里 8 条一步到位。
+    const cands = dirs.slice(0, 6);
+    await Promise.all(cands.map((d) => {
+      const page = (d.si !== null && d.si !== undefined) ? Math.floor(d.si / 100) + 1 : 1;
+      return pullPage(d.seqId, page);
+    }));
+    let chosen = null;
+    cands.forEach((d) => {
+      const run = pickRun(routeEntry(d.seqId), lat, lng, 6);
+      if (!run) return;
+      // 优先选【能走得长】的那条, 其次才看离落点近不近。
+      // (只按距离挑的话, 会挑到 78 帧的短序列, 而不是 100 帧的长街)
+      const score = run.len - Math.min(run.dist, 2000) / 50;
+      if (!chosen || score > chosen.score) chosen = { d: d, run: run, score: score };
+    });
+    if (!chosen) {
+      // 一条都接不起来 → 给最近的两条再各补两页 (乱序序列常常补完就通了)
+      for (const d of cands.slice(0, 2)) {
+        const page = (d.si !== null && d.si !== undefined) ? Math.floor(d.si / 100) + 1 : 1;
+        await pullPage(d.seqId, page + 1);
+        await pullPage(d.seqId, page + 2);
+        const run = pickRun(routeEntry(d.seqId), lat, lng, 6);
+        if (run && (!chosen || run.dist < chosen.run.dist)) chosen = { d: d, run: run };
+      }
+    }
+    if (!chosen) {
+      setStreetStatus('这附近拍的照片接不成一条路，换个地方试试。', true);
+      return;
+    }
+    await loadRoute(chosen.d.seqId, {
+      si: chosen.d.si, lat: num(chosen.d.photo.lat), lng: num(chosen.d.photo.lng)
+    });
+    updateRouteStatus();
   }
 
   /** 旧的"只拉半径内照片"流程 —— 保留给收藏恢复 / 兜底刷新用 */
@@ -2009,10 +2061,24 @@
 
   // ================================================================ 场景切换
 
+  /**
+   * 进景点浏览 (2026-12-04)。
+   * 三个屏 (列表 / 图集 / 单图) 归 cove-sight.js 自己管, 这里只负责
+   * 把码头和街景收起来, 免得两个场景叠着。
+   */
+  function enterSight(screen) {
+    S.screen = 'sight';
+    D.deck.classList.remove('is-active');
+    D.street.classList.remove('is-active');
+    if (window.CoveSight) window.CoveSight.show(screen || 'list');
+    layoutPetBottom();
+  }
+
   function enterStreet() {
     S.screen = 'street';
     D.deck.classList.remove('is-active');
     D.street.classList.add('is-active');
+    if (window.CoveSight) window.CoveSight.hide();
     layoutSprites();
     if (window.CovePanoStreet) window.CovePanoStreet.enter();
     syncLogCollapsedLayout();
@@ -2023,6 +2089,7 @@
     S.screen = 'deck';
     D.street.classList.remove('is-active');
     D.deck.classList.add('is-active');
+    if (window.CoveSight) window.CoveSight.hide();
     layoutDeck();
     layoutSprites();   // 把两个小人搬回码头画框里
     if (window.CovePanoStreet) window.CovePanoStreet.leave();
@@ -2444,6 +2511,18 @@
         onBallAction: function (action) { postToHost({ type: 'cove:ballAction', action: action }); }
       });
     }
+    // 景点浏览 (2026-12-04 第二阶段): 景点列表 / 图集 / 单图 + 让 AI 看看。
+    //   同源代理走 proxyEndpointFor('sight') —— 跟街景那条一样的 hostname 规则,
+    //   Vercel → /api/sight-proxy, Netlify → /.netlify/functions/sight-proxy。
+    if (window.CoveSight) {
+      window.CoveSight.init({
+        askHost: askHost,
+        proxyEndpoint: proxyEndpointFor,
+        postToHost: postToHost,
+        onEnter: function () { enterSight('list'); },
+        onLeave: function () { enterDeck(); }
+      });
+    }
     // Mapillary 全景引擎: 把父级的状态和回调注进去, 之后各处再短路过去
     if (window.CovePanoStreet) {
       window.CovePanoStreet.init({
@@ -2498,6 +2577,7 @@
     walk: stepForward,
     ask: ask,
     turn: turn,
+    sights: () => (window.CoveSight ? window.CoveSight.state : null),
     favorites: () => S.favorites.slice()
   };
 })();

@@ -28,6 +28,8 @@
   单独在浏览器里直接打开本页(不在 iframe 里)时, 走本地兜底数据, 方便调试。
   ============================================================================ -->
 <link rel="stylesheet" href="../modules/cove-sandbox.css?v=0.2.0">
+<!-- 景点浏览 (2026-12-04): 景点列表 / 图集 / 单图 -->
+<link rel="stylesheet" href="../modules/cove-sight.css?v=0.0.1">
 <!-- 桌宠 + 悬浮球（跟影院 / 读书屋同一份样式，id 都是 cx- 前缀，互不干扰） -->
 <link rel="stylesheet" href="../css/companion-layer.css?v=0.2.0">
 </head>
@@ -154,6 +156,56 @@
 
 </section>
 
+<!-- ==================== 景点列表 ====================
+     2026-12-04 第二阶段: 「全球景点即时视觉浏览器」。
+     搜一个地方 → 列出附近的景点 → 点进一个 → 翻它 Commons 上的全部照片 → 让 AI 看看。
+     图集策略: 全部罗列, 不排序不挑图 (用户原话:「我有眼睛看，什么都可以看看」)。 -->
+<section id="cove-sight" class="cove-screen cove-sight-screen">
+  <div class="cove-sight-top">
+    <button id="cove-sight-back" class="cove-round-btn" type="button" aria-label="回码头">‹</button>
+    <div id="cove-sight-title" class="cove-sight-title">找景点</div>
+    <button id="cove-sight-street" class="cove-sight-street-btn" type="button">看看周围实景</button>
+  </div>
+  <div id="cove-sight-sub" class="cove-sight-sub"></div>
+  <div id="cove-sight-list" class="cove-sight-list"></div>
+  <div id="cove-sight-status" class="cove-sight-status"></div>
+</section>
+
+<!-- ==================== 图集 (分类条 + 图片网格) ==================== -->
+<section id="cove-sight-gallery" class="cove-screen cove-sight-screen">
+  <div class="cove-sight-top">
+    <button id="cove-sight-gallery-back" class="cove-round-btn" type="button" aria-label="回景点列表">‹</button>
+    <div id="cove-sight-gallery-title" class="cove-sight-title">图集</div>
+    <button id="cove-sight-gallery-street" class="cove-sight-street-btn" type="button">看看周围实景</button>
+  </div>
+  <!-- 分类条: Commons 的分类树原样摆出来 —— 本体 + 全部子分类, 各带文件数 -->
+  <div id="cove-sight-cats" class="cove-sight-cats"></div>
+  <div id="cove-sight-grid" class="cove-sight-grid"></div>
+  <div id="cove-sight-gallery-status" class="cove-sight-status"></div>
+</section>
+
+<!-- ==================== 单图 (放大 + 让 AI 看看) ==================== -->
+<section id="cove-sight-view" class="cove-screen cove-sight-screen cove-sight-view-screen">
+  <div class="cove-sight-top">
+    <button id="cove-sight-view-back" class="cove-round-btn" type="button" aria-label="回图集">‹</button>
+    <div id="cove-sight-view-title" class="cove-sight-title">照片</div>
+    <button id="cove-sight-view-prev" class="cove-round-btn" type="button" aria-label="上一张">‹</button>
+    <button id="cove-sight-view-next" class="cove-round-btn" type="button" aria-label="下一张">›</button>
+  </div>
+  <div class="cove-sight-view-body">
+    <img id="cove-sight-view-img" class="cove-sight-view-img" alt="" draggable="false">
+    <div id="cove-sight-view-meta" class="cove-sight-view-meta"></div>
+  </div>
+  <!-- AI 的回答放在输入框【上面】 —— 回答在最底下容易被屏幕边缘切掉,
+       而输入框贴底更好点。跟影院/读书屋一个顺序。 -->
+  <div id="cove-sight-answer" class="cove-sight-answer"></div>
+  <div class="cove-sight-ask">
+    <input id="cove-sight-ask-input" type="text" placeholder="想让它看什么？（可以留空）"
+           autocomplete="off" spellcheck="false">
+    <button id="cove-sight-ask-btn" class="cove-sight-ask-btn" type="button">让 AI 看看</button>
+  </div>
+</section>
+
 <!-- ==================== 面板 ====================
      这两个面板必须放在 body 层, 不能塞在某个 .cove-screen section 里面:
      .cove-screen 是 position:fixed + display:none(非当前场景),
@@ -258,6 +310,8 @@
 <script src="../modules/cove-pano-street.js?v=0.1.0" defer></script>
 <!-- 🔴 桌宠 + 悬浮球跟着用户进云中漫步（跟影院 / 读书屋同一份文件） -->
 <script src="../modules/companion-layer.js?v=0.2.0" defer></script>
-<script src="../modules/cove-sandbox.js?v=0.2.0" defer></script>
+<!-- 景点浏览 (2026-12-04)。必须排在 cove-sandbox.js 前面 —— 后者 boot 时要调它的 init -->
+<script src="../modules/cove-sight.js?v=0.0.1" defer></script>
+<script src="../modules/cove-sandbox.js?v=0.2.1" defer></script>
 </body>
 </html>
