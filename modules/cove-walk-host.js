@@ -76,6 +76,49 @@
    *    没挑就用当前正在聊的那个。
    */
   var coveChatId = null;
+
+  /**
+   * 【兜底】当前没有活跃聊天时, 从所有聊天里挑一个出来接着用。
+   *
+   * 🔴 2026-12-04 用户实测报的: 在景点单图页里跟 AI 聊天, 它【完全不认识用户】,
+   *   回答前缀还是「AI」—— 显得很生分。
+   * 查出来根因: coveAiChat() 拿不到角色对象 → 人设 / 长期记忆 / 正常上文全成空
+   *   (buildCoveMessages 全靠这个对象), 前缀只剩 fallback 的 'AI'。
+   *   拿不到有两种情况:
+   *     ① 用户在沙盒里没选过「跟谁出门」→ coveChatId 是空的;
+   *     ② 用户没在 330 主界面打开过任何聊天 → state.activeChatId 是空的。
+   *   → 兜底挑【跟用户聊过的那个】, 这样人设/记忆/上文才接得上。
+   *
+   * ⚠️ 怎么判断「聊过的那个」(2026-12-05 改, 用户又反馈了一遍「AI 连我是谁都不清楚」):
+   *   不能只看 chat.history.length —— 消息本体存在 Dexie 的 messages 表里
+   *   (见 message-store.js), 内存里的 chat.history 常常是空的, 拿它排序会挑错人。
+   *   可靠信号是 chat.lastMessageTimestamp (message-store 每次存消息都会更新它),
+   *   它就是「这个角色最后一次被聊是什么时候」。所以:
+   *     ① 最近聊过的 (lastMessageTimestamp 最大) —— 首选;
+   *     ② 都没聊过 → 退到 history 长的;
+   *     ③ 还都没有 → 退到 state.chats 里的第一个 (用户自己可以用「跟谁出门」下拉改)。
+   */
+  function fallbackChat() {
+    try {
+      var chats = (typeof state !== 'undefined' && state && state.chats) || {};
+      var best = null;
+      var bestAt = -1;
+      var bestLen = -1;
+      for (var id in chats) {
+        if (!Object.prototype.hasOwnProperty.call(chats, id)) continue;
+        var it = chats[id];
+        if (!it || !it.name) continue;
+        var at = Number(it.lastMessageTimestamp) || 0;
+        var len = Array.isArray(it.history) ? it.history.length : 0;
+        // 先比「最近聊过的时间」, 一样再比历史条数, 再一样就不换 (保住 state.chats 的顺序)
+        if (at > bestAt || (at === bestAt && len > bestLen)) {
+          bestAt = at; bestLen = len; best = it;
+        }
+      }
+      return best;
+    } catch (e) { return null; }
+  }
+
   function coveAiChat() {
     if (coveChatId) {
       try {
@@ -83,7 +126,9 @@
         if (chats[coveChatId]) return chats[coveChatId];
       } catch (e) { /* noop */ }
     }
-    return currentChatObject();
+    var cur = currentChatObject();
+    if (cur) return cur;
+    return fallbackChat();
   }
 
   /**
@@ -107,7 +152,13 @@
     var c = coveAiChat();
     var who = c && c.name ? String(c.name) : 'AI';
     var s = (c && c.settings) || {};
-    var userNick = s.myNickname || '我';
+    // 用户叫什么 —— 没有昵称就退到个人资料的昵称, 再没有才是「我」
+    // ⚠️ 用户 2026-12-05 实测报的: 「AI 连我是谁都不清楚」。
+    //   这个名字进了 system (「你正和「XX」肩并肩走」) 和人设预设的 {{myNickname}} ——
+    //   拿不到角色对象时这里是「我」, 模型就真的不知道对面是谁。
+    var userNick = s.myNickname
+      || ((typeof state !== 'undefined' && state && state.qzoneSettings && state.qzoneSettings.nickname) || '')
+      || '我';
 
     // ① 长期记忆 (跟影院同一套: 向量记忆优先)
     var memory = '';
@@ -155,7 +206,13 @@
       '你们是一起出门散步的关系, 会边走边聊。'
     ].join('\n');
 
-    if (memory) system += '\n\n# 你记得的事\n' + memory.slice(0, 1200);
+    if (memory) {
+      // ⚠️ 长期记忆放【system 最前面】, 跟主聊天一个口径 (ai-response.js:4667-4672)。
+      //   主聊天那边有明确注释: 塞在「## 3. 你的长期记忆」下面会被两个"长期记忆"标题夹住,
+      //   LLM 注意力掉到中后段就当没看见 —— 独立一级标题放最前面才「必读」。
+      system = '# ⚠️ 你的近期真实记忆 (最高优先级,必须视为亲身经历)\n'
+        + String(memory).slice(0, 1200) + '\n\n---\n\n' + system;
+    }
 
     // ④ 最后一句说了算 —— 必须压在所有块最后 (跟影院 / 读书屋一个做法)
     system += [

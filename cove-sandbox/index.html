@@ -29,7 +29,7 @@
   ============================================================================ -->
 <link rel="stylesheet" href="../modules/cove-sandbox.css?v=0.2.0">
 <!-- 景点浏览 (2026-12-04): 景点列表 / 图集 / 单图 -->
-<link rel="stylesheet" href="../modules/cove-sight.css?v=0.0.1">
+<link rel="stylesheet" href="../modules/cove-sight.css?v=0.0.2">
 <!-- 桌宠 + 悬浮球（跟影院 / 读书屋同一份样式，id 都是 cx- 前缀，互不干扰） -->
 <link rel="stylesheet" href="../css/companion-layer.css?v=0.2.0">
 </head>
@@ -208,6 +208,13 @@
      所以这里在 body 层再放一份, 三个景点屏共用 (跟街景那套同一个 class, 样式直接复用)。
      ⚠️ 必须在 body 层: .cove-screen 是 display:none, 藏在里面时 getBoundingClientRect 全是 0。 -->
 <div id="cove-sight-foot" class="cove-sight-foot">
+  <!-- 跟谁出门 (2026-12-04): 景点三屏原来只能在码头页选角色, 直接进景点页就没人设、
+       没记忆, AI 回话前缀还写着「AI」。这里补一个, 三个景点屏共用底栏 → 三屏都能换。
+       ⚠️ 跟码头页那个 (#cove-who-select) 是两个元素, 同一个 change 逻辑 (见 cove-sandbox.js)。 -->
+  <div class="cove-sight-who">
+    <span class="cove-who-label">跟谁出门</span>
+    <select id="cove-sight-who-select" class="cove-who-select" title="选一个 AI 陪你出门"></select>
+  </div>
   <div id="cove-sight-log-wrap" class="cove-ask-log-wrap is-empty">
     <button id="cove-sight-log-toggle" class="cove-ask-log-bar" type="button"
             aria-expanded="false" aria-controls="cove-sight-log">
@@ -330,6 +337,6 @@
 <script src="../modules/companion-layer.js?v=0.2.0" defer></script>
 <!-- 景点浏览 (2026-12-04)。必须排在 cove-sandbox.js 前面 —— 后者 boot 时要调它的 init -->
 <script src="../modules/cove-sight.js?v=0.0.2" defer></script>
-<script src="../modules/cove-sandbox.js?v=0.2.1" defer></script>
+<script src="../modules/cove-sandbox.js?v=0.2.2" defer></script>
 </body>
 </html>

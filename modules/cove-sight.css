@@ -288,6 +288,35 @@
 }
 body.cove-sight-on .cove-sight-foot { display: flex; }
 
+/* ---------- 「跟谁出门」(景点三屏共用底栏里那个) ----------
+   2026-12-04: 原来「跟谁出门」的下拉只在码头页 → 直接进景点三屏就没人设/没记忆,
+   AI 回话前缀还写着「AI」。这里在共用底栏补一个, 三个景点屏都能换角色。
+   底栏是深色, 所以这行自己配色 (不复用码头页那套浅棕)。 */
+.cove-sight-who {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px 7px;
+  font-size: 12px;
+  color: rgba(253, 243, 227, .6);
+}
+.cove-sight-who .cove-who-label { white-space: nowrap; }
+.cove-sight-who .cove-who-select {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 9px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 232, 190, .22);
+  background: rgba(255, 255, 255, .1);
+  color: rgba(253, 243, 227, .92);
+  font-size: 12.5px;
+  font-family: inherit;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.cove-sight-who .cove-who-select:disabled { opacity: .5; }
+
 /* 三个屏的内容要给它让出位置 —— 高度由 JS 量了写进 --cove-sight-foot-h */
 .cove-sight-list,
 .cove-sight-grid {

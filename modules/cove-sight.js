@@ -617,7 +617,10 @@
       const ans = await H.askHost(dataUrl, prompt, question, (S.poi && S.poi.label) || S.query);
       const text = String((ans && ans.text) || '');
       // 回答进【共用】的聊天记录 —— 跟宠物说的话、跟街景页的对话, 全在同一条里
-      if (H.pushLog) H.pushLog('ai', text || '(AI 没回话)', (ans && ans.who) || '');
+      // ⚠️ 前缀要显示【角色名】(「张怀瑾：……」), 不是「AI」——
+      //   宿主正常会带 who 回来; 万一没带就用当前陪走的角色名兜底, 别留空。
+      const who = (ans && ans.who) || (H.aiName ? H.aiName() : '') || '';
+      if (H.pushLog) H.pushLog('ai', text || '(AI 没回话)', who);
       // 写回主聊天历史 —— 跟街景/影院一个口径, 回到家聊天框里接得上这段话
       if (H.postToHost && text) {
         H.postToHost({

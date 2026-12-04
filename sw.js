@@ -2084,7 +2084,26 @@
 //   · cove-sandbox/index.html 的 cove-sight.js ?v= 0.0.1 → 0.0.2。
 //   ⚠️ CACHE_VERSION 必须 bump: cove-sandbox/index.html 被 SW 的 '/index.html' 白名单命中,
 //     cache-first, 不 bump 就一直发旧版 (新 ?v= 根本到不了手机)。
-const CACHE_VERSION = 'v0.2.148.0';
+// v0.2.149.0 (2026-12-04): 修「景点单图页里 AI 不认识用户 + 前缀写着『AI』」。
+//   现象 (用户实测): 在图片里聊天, 它完全不认识我, 回话前缀是「AI」, 很生分。
+//   查出来根因: 不是"没给人设记忆" —— 人设/长期记忆/正常上文本来就有
+//   (cove-walk-host.js 的 buildCoveMessages 全都实现了, 提示词预设里也含世界书),
+//   而是【角色对象整个取不到】:
+//     ① 沙盒里「跟谁出门」的下拉只在码头页 → 直接进景点三屏就没人选过 → coveChatId 空
+//     ② 用户没在 330 主界面打开过聊天 → state.activeChatId 空
+//   → coveAiChat() 返回 null → 人设/记忆/上文全成空 + 前缀只剩 fallback 的 'AI'。
+//   改法:
+//     · cove-walk-host.js: coveAiChat() 加兜底 —— 取不到活跃角色就挑【聊过的那个】
+//       (history 最长的), 这样人设/记忆/上文接得上。
+//     · cove-sandbox/index.html: 景点三屏的共用底栏 (#cove-sight-foot) 里补一个
+//       「跟谁出门」下拉 —— 三个景点屏都能自己换角色 (原来只有码头页能换)。
+//     · cove-sandbox.js: renderWhoSelect / change 事件两个下拉共用一套逻辑, 换完互相同步。
+//     · cove-sight.css: 底栏里那行的深色配色。
+//   · ?v= bump: cove-sight.css 0.0.1→0.0.2、cove-sandbox.js 0.2.1→0.2.2、
+//     cove-walk-host.js 0.1.7→0.1.8 (在主 index.html 里)。
+//   ⚠️ CACHE_VERSION 必须 bump: 主 index.html 自己不带 ?v=, SW 对它是 cache-first ——
+//     不 bump 就一直发旧 index.html, 宿主那个新 ?v= 根本到不了手机。
+const CACHE_VERSION = 'v0.2.149.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
