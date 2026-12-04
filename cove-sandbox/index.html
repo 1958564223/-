@@ -196,15 +196,33 @@
     <img id="cove-sight-view-img" class="cove-sight-view-img" alt="" draggable="false">
     <div id="cove-sight-view-meta" class="cove-sight-view-meta"></div>
   </div>
-  <!-- AI 的回答放在输入框【上面】 —— 回答在最底下容易被屏幕边缘切掉,
-       而输入框贴底更好点。跟影院/读书屋一个顺序。 -->
-  <div id="cove-sight-answer" class="cove-sight-answer"></div>
+  <!-- 聊天记录条 + 输入框在三屏共用的 #cove-sight-foot 里 (body 层) ——
+       2026-12-04: 原来单图页自己有一套「回答区 + 输入框」, 跟共用那条重复了,
+       改成统一走共用那条, 宠物说的话也进同一个记录区。 -->
+</section>
+
+<!-- ==================== 景点屏的底部（聊天记录 + 问一句） ====================
+     2026-12-04: 桌宠在景点页也要能说话给用户看。
+     街景页的聊天记录区在 #cove-street 里面, 景点三屏不在那个 section 里 →
+     宠物说的话 (cove:petSay) 虽然照样写进了 330 主聊天框, 但在旅行社里【看不见】。
+     所以这里在 body 层再放一份, 三个景点屏共用 (跟街景那套同一个 class, 样式直接复用)。
+     ⚠️ 必须在 body 层: .cove-screen 是 display:none, 藏在里面时 getBoundingClientRect 全是 0。 -->
+<div id="cove-sight-foot" class="cove-sight-foot">
+  <div id="cove-sight-log-wrap" class="cove-ask-log-wrap is-empty">
+    <button id="cove-sight-log-toggle" class="cove-ask-log-bar" type="button"
+            aria-expanded="false" aria-controls="cove-sight-log">
+      <span class="cove-ask-log-title">刚才聊过</span>
+      <span id="cove-sight-log-count" class="cove-ask-log-count"></span>
+      <span class="cove-ask-log-arrow" aria-hidden="true">▾</span>
+    </button>
+    <div id="cove-sight-log" class="cove-ask-log"></div>
+  </div>
   <div class="cove-sight-ask">
     <input id="cove-sight-ask-input" type="text" placeholder="想让它看什么？（可以留空）"
            autocomplete="off" spellcheck="false">
     <button id="cove-sight-ask-btn" class="cove-sight-ask-btn" type="button">让 AI 看看</button>
   </div>
-</section>
+</div>
 
 <!-- ==================== 面板 ====================
      这两个面板必须放在 body 层, 不能塞在某个 .cove-screen section 里面:

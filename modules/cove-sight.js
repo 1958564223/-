@@ -35,6 +35,7 @@
 
   const S = {
     query: '',
+    screen: 'list',      // 'list' | 'gallery' | 'view' —— 决定"当前那张照片"是谁
     place: null,     // { name, display, country, lat, lon }
     pois: [],        // 附近的景点
     poi: null,       // 当前选中的那个
@@ -109,6 +110,7 @@
   const SCREENS = ['list', 'gallery', 'view'];
 
   function show(which) {
+    S.screen = which;
     SCREENS.forEach((k) => {
       const node = D[k + 'Screen'];
       if (node) node.classList.toggle('is-active', k === which);
@@ -117,9 +119,15 @@
     if (which === 'gallery' && D.galleryScreen) D.galleryScreen.scrollTop = 0;
     if (which === 'list' && D.listScreen) D.listScreen.scrollTop = 0;
     try {
-      document.body.classList.toggle('cove-sight-viewing', which === 'view');
+      document.body.classList.toggle('cove-sight-on', true);
     } catch (e) { /* ignore */ }
+    if (D.askInput) {
+      D.askInput.placeholder = which === 'view'
+        ? '想让它看什么？（可以留空）'
+        : (which === 'gallery' ? '问一句…（先点一张照片）' : '问一句…（先点一个景点）');
+    }
     moveBall();
+    measureFoot();
   }
 
   function hideAll() {
@@ -128,9 +136,22 @@
       if (node) node.classList.remove('is-active');
     });
     try {
-      document.body.classList.remove('cove-sight-viewing');
+      document.body.classList.remove('cove-sight-on');
     } catch (e) { /* ignore */ }
     restoreBall();
+  }
+
+  /**
+   * 底部那条 (聊天记录 + 输入框) 有多高 → 写进 CSS 变量,
+   * 三个屏的内容据此让出位置 (不然最后一行照片被压在条子底下)。
+   */
+  function measureFoot() {
+    try {
+      const foot = D.foot;
+      if (!foot) return;
+      const h = Math.round(foot.getBoundingClientRect().height) || 72;
+      document.documentElement.style.setProperty('--cove-sight-foot-h', h + 'px');
+    } catch (e) { /* ignore */ }
   }
 
   /**
@@ -147,7 +168,8 @@
     b.style.left = '10px';
     b.style.top = '';
     b.style.right = 'auto';
-    b.style.bottom = 'calc(10px + var(--cove-safe-bottom))';
+    // 别压在底部那条 (聊天记录 + 输入框) 上 —— 高度是量出来的
+    b.style.bottom = 'calc(var(--cove-sight-foot-h, 72px) + 10px)';
   }
 
   function restoreBall() {
@@ -406,10 +428,6 @@
       D.viewImg.removeAttribute('src');
       D.viewImg.src = imgProxyUrl(it.thumb);
     }
-    if (D.answer) {
-      D.answer.textContent = '';
-      D.answer.classList.remove('is-error', 'is-loading');
-    }
     if (D.askInput) D.askInput.value = '';
     renderMeta(it);
   }
@@ -456,11 +474,53 @@
   // ================================================================ 让 AI 看看
 
   /**
+   * 「当前那张照片」—— 三屏共用一个说法。
+   *   单图页 → 用户正打开的那张
+   *   图集页 → 刚看过的那张 (没有就退到当前景点的封面)
+   *   列表页 → 当前景点的封面 (P18, 最准的那张)
+   * ⚠️ 一定得有一张图: 宿主那边会把 image_url 塞进最后一条 user 消息,
+   *   空串的话 OpenAI 兼容分支会直接 400, 谷歌原生分支则是【静默丢掉】。
+   */
+  function coverRef() {
+    const poi = S.poi || {};
+    const c = poi.cover;
+    if (!c || !c.thumb) return null;
+    return {
+      title: poi.label || '',
+      thumb: c.thumb,
+      author: c.author || '',
+      license: c.license || '',
+      desc: c.desc || '',
+      page: c.page || ''
+    };
+  }
+
+  function currentRef() {
+    if (S.screen === 'view' && S.items[S.viewIdx]) return S.items[S.viewIdx];
+    if (S.screen === 'gallery') {
+      if (S.items[S.viewIdx]) return S.items[S.viewIdx];
+      return coverRef();
+    }
+    return coverRef();
+  }
+
+  /**
+   * 供宿主调用: 桌宠在景点页「摸摸/喂食」时, 要看见用户正在看的那张照片。
+   * 跟 AI 那条链路同一个办法 —— 走同源代理取字节 → canvas 缩一下 → base64。
+   */
+  async function currentImageDataUrl(maxEdge) {
+    const ref = currentRef();
+    if (!ref || !ref.thumb) return '';
+    try { return await toDataUrl(ref.thumb, maxEdge || 720); }
+    catch (e) { return ''; }
+  }
+
+  /**
    * 拿到 base64 data URL。
    * ⚠️ 必须是 data URL —— 谷歌原生分支对外链 URL 是【静默丢弃】,
    *    表现就是「模型压根没看到图」, 而且不报错。
    */
-  async function toDataUrl(rawUrl) {
+  async function toDataUrl(rawUrl, maxEdge) {
     const resp = await fetch(imgProxyUrl(rawUrl));
     if (!resp.ok) throw new Error('这张图的源文件取不到（HTTP ' + resp.status + '）');
     const blob = await resp.blob();
@@ -470,7 +530,7 @@
       fr.onerror = () => reject(new Error('图片转码失败'));
       fr.readAsDataURL(blob);
     });
-    return shrink(raw, AI_MAX_EDGE);
+    return shrink(raw, maxEdge || AI_MAX_EDGE);
   }
 
   /** 缩到最长边 1280 —— 体积小很多, 细节还是够 AI 看 */
@@ -528,29 +588,31 @@
   }
 
   async function askAi() {
-    const it = S.items[S.viewIdx];
-    if (!it) return;
+    const it = currentRef();
+    if (!it) {
+      // 没图可送就别发 —— 空 dataUrl 在 OpenAI 兼容分支会直接 400,
+      // 在谷歌原生分支则是【静默丢掉】, 用户只会觉得"点了没反应"。
+      if (H.pushLog) H.pushLog('error', '先点一张照片，我才有东西看。');
+      return;
+    }
     if (S.busy) return;
     S.busy = true;
     if (D.askBtn) D.askBtn.disabled = true;
-    if (D.answer) {
-      D.answer.classList.remove('is-error');
-      D.answer.classList.add('is-loading');
-      D.answer.textContent = '正在把这张照片交给 AI……';
-    }
 
     const question = String((D.askInput && D.askInput.value) || '').trim()
       || ('你现在看到了什么？' + ((S.poi && S.poi.label) ? '这是' + S.poi.label + '的哪儿？' : ''));
 
+    // 提问 = 想看回答 → 记录自动展开一下 (跟街景一个口径)
+    if (H.setLogCollapsed) H.setLogCollapsed(false);
+    if (H.pushLog) H.pushLog('user', question);
+
     try {
-      const dataUrl = await toDataUrl(it.thumb);
+      const dataUrl = await toDataUrl(it.thumb, AI_MAX_EDGE);
       const prompt = buildPrompt(it, question);
       const ans = await H.askHost(dataUrl, prompt, question, (S.poi && S.poi.label) || S.query);
       const text = String((ans && ans.text) || '');
-      if (D.answer) {
-        D.answer.classList.remove('is-loading');
-        D.answer.textContent = text || '(AI 没回话)';
-      }
+      // 回答进【共用】的聊天记录 —— 跟宠物说的话、跟街景页的对话, 全在同一条里
+      if (H.pushLog) H.pushLog('ai', text || '(AI 没回话)', (ans && ans.who) || '');
       // 写回主聊天历史 —— 跟街景/影院一个口径, 回到家聊天框里接得上这段话
       if (H.postToHost && text) {
         H.postToHost({
@@ -563,11 +625,7 @@
         });
       }
     } catch (e) {
-      if (D.answer) {
-        D.answer.classList.remove('is-loading');
-        D.answer.classList.add('is-error');
-        D.answer.textContent = '没问成：' + ((e && e.message) || e);
-      }
+      if (H.pushLog) H.pushLog('error', '没问成：' + ((e && e.message) || e));
     } finally {
       S.busy = false;
       if (D.askBtn) D.askBtn.disabled = false;
@@ -601,6 +659,7 @@
     D.answer = $('cove-sight-answer');
     D.askInput = $('cove-sight-ask-input');
     D.askBtn = $('cove-sight-ask-btn');
+    D.foot = $('cove-sight-foot');
   }
 
   function bind() {
@@ -673,6 +732,8 @@
     hide: hideAll,
     status: setStatus,
     state: S,
+    // 宿主用: 桌宠在景点页要看见用户正在看的那张照片
+    currentImageDataUrl: currentImageDataUrl,
     // 调试用
     debug: { api: api, imgProxyUrl: imgProxyUrl, toDataUrl: toDataUrl }
   };

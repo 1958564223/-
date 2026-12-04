@@ -1331,6 +1331,16 @@
    */
   async function captureViewForPet(width) {
     const w = width || 720;
+    // 景点页 (2026-12-04): 宠物也得看得见你在看什么。
+    //   不然在景点页点「摸摸」, 它只能凭空说话 —— 用户原话:
+    //   「我问的是它说话能进旅行社聊天框吗，还能摸摸喂食陪玩吗」。
+    //   抓不到就退回街景那套 (下面), 再抓不到就是空串 —— 宠物照样说话, 只是看不见。
+    if (S.screen === 'sight' && window.CoveSight && typeof window.CoveSight.currentImageDataUrl === 'function') {
+      try {
+        const du = await window.CoveSight.currentImageDataUrl(w);
+        if (du) return du;
+      } catch (e) { /* 抓不到就退下一条路 */ }
+    }
     try {
       if (window.CovePanoStreet && window.CovePanoStreet.enabled()) {
         return await window.CovePanoStreet.captureForAsk(w);
@@ -1498,10 +1508,24 @@
     });
   }
 
+  /**
+   * 聊天记录区有几份: 街景页一份 + 景点三屏共用一份 (body 层, 见 cove-sight-foot)。
+   * 2026-12-04: 宠物说的话 (cove:petSay) 在景点屏也要看得见 → 两份都得同步。
+   */
+  function logWraps() {
+    return Array.prototype.slice.call(document.querySelectorAll('.cove-ask-log-wrap'));
+  }
+
+  function logBoxes() {
+    return Array.prototype.slice.call(document.querySelectorAll('.cove-ask-log'));
+  }
+
   function pushLog(role, text, who) {
     S.log.push({ role: role, text: String(text || ''), who: who || '' });
     // 收着的时候来了新消息 → 窄条上的条数闪一下, 提示"有新的, 点开看"
-    if (S.logCollapsed && D.askLogWrap) D.askLogWrap.classList.add('has-new');
+    if (S.logCollapsed) {
+      logWraps().forEach((w) => w.classList.add('has-new'));
+    }
     renderLog();
   }
 
@@ -1540,13 +1564,13 @@
    *   也是 body + 输入框全藏, 只剩一条 header 贴底)。前进按钮留着, 靠右站。
    */
   function setLogCollapsed(collapsed) {
-    const wrap = D.askLogWrap;
-    if (!wrap) return;
     S.logCollapsed = !!collapsed;
-    wrap.classList.toggle('is-collapsed', S.logCollapsed);
-    if (!S.logCollapsed) wrap.classList.remove('has-new');
-    const btn = D.askLogToggle;
-    if (btn) btn.setAttribute('aria-expanded', S.logCollapsed ? 'false' : 'true');
+    logWraps().forEach((wrap) => {
+      wrap.classList.toggle('is-collapsed', S.logCollapsed);
+      if (!S.logCollapsed) wrap.classList.remove('has-new');
+      const btn = wrap.querySelector('.cove-ask-log-bar');
+      if (btn) btn.setAttribute('aria-expanded', S.logCollapsed ? 'false' : 'true');
+    });
     syncLogCollapsedLayout();
   }
 
@@ -1563,30 +1587,34 @@
   }
 
   function renderLog() {
-    const box = D.askLog;
-    if (!box) return;
+    const boxes = logBoxes();
+    if (!boxes.length) return;
     const list = S.log.slice(-30);
-    box.innerHTML = '';
-    list.forEach((m) => {
-      const el = document.createElement('div');
-      el.className = 'cove-ask-msg'
-        + (m.role === 'user' ? ' is-user'
-          : m.role === 'error' ? ' is-error'
-            : m.role === 'pet' ? ' is-pet' : '');
-      // 回答是谁说的 —— 换了角色陪出门, 得让人知道这句是他说的
-      // (宠物说的话单独一种气泡, 也要标出是哪个小家伙)
-      const prefix = m.role === 'pet'
-        ? ('🐾 ' + (m.who || '宠物') + '：')
-        : ((m.role === 'ai' && m.who) ? (m.who + '：') : '');
-      el.textContent = prefix + m.text;
-      box.appendChild(el);
+    boxes.forEach((box) => {
+      box.innerHTML = '';
+      list.forEach((m) => {
+        const el = document.createElement('div');
+        el.className = 'cove-ask-msg'
+          + (m.role === 'user' ? ' is-user'
+            : m.role === 'error' ? ' is-error'
+              : m.role === 'pet' ? ' is-pet' : '');
+        // 回答是谁说的 —— 换了角色陪出门, 得让人知道这句是他说的
+        // (宠物说的话单独一种气泡, 也要标出是哪个小家伙)
+        const prefix = m.role === 'pet'
+          ? ('🐾 ' + (m.who || '宠物') + '：')
+          : ((m.role === 'ai' && m.who) ? (m.who + '：') : '');
+        el.textContent = prefix + m.text;
+        box.appendChild(el);
+      });
+      box.scrollTop = box.scrollHeight;
     });
-    box.scrollTop = box.scrollHeight;
 
     // 窄条上的条数 + 空态 (一条消息都没有时整条窄条也不占地方)
-    const wrap = D.askLogWrap;
-    if (wrap) wrap.classList.toggle('is-empty', list.length === 0);
-    if (D.askLogCount) D.askLogCount.textContent = list.length ? String(list.length) : '';
+    logWraps().forEach((wrap) => {
+      wrap.classList.toggle('is-empty', list.length === 0);
+      const count = wrap.querySelector('.cove-ask-log-count');
+      if (count) count.textContent = list.length ? String(list.length) : '';
+    });
     // 有条数了才能收起成一条; 多聊几句这一坨会长高 → 桌宠跟着挪
     syncLogCollapsedLayout();
   }
@@ -2112,7 +2140,22 @@
     try {
       const root = document.documentElement;
       const bottom = document.querySelector('.cove-bottom');
-      const h = (S.screen === 'street' && bottom) ? bottom.getBoundingClientRect().height : 0;
+      let h = 0;
+      if (S.screen === 'street' && bottom) {
+        h = bottom.getBoundingClientRect().height;
+      } else if (S.screen === 'sight') {
+        // 景点屏底栏 (聊天记录条 + 输入框) 也要给桌宠让位。
+        // 这里顺手把高度量出来写进 --cove-sight-foot-h ——
+        // 三个屏的内容靠这个变量让出位置, 聊天记录一展开就得重新量。
+        const foot = document.getElementById('cove-sight-foot');
+        if (foot) {
+          const fh = foot.getBoundingClientRect().height;
+          if (fh > 0) {
+            root.style.setProperty('--cove-sight-foot-h', Math.round(fh) + 'px');
+            h = fh;
+          }
+        }
+      }
       if (h > 0) root.style.setProperty('--cx-pet-bottom', Math.round(h + 12) + 'px');
       else root.style.removeProperty('--cx-pet-bottom');
     } catch (e) { /* ignore */ }
@@ -2356,9 +2399,11 @@
     D.askInput.addEventListener('focus', () => startRecognition(D.askInput));
 
     // 聊天记录: 点窄条收起 / 展开 (别一直铺在画面上挡着)
-    if (D.askLogToggle) {
-      D.askLogToggle.addEventListener('click', () => setLogCollapsed(!S.logCollapsed));
-    }
+    //   2026-12-04: 窄条有两块 —— 街景页一份 + 景点三屏共用一份 (body 层)。
+    //   两块共用同一个折叠状态, 所以统一用 class 选, 不按 id 绑。
+    document.querySelectorAll('.cove-ask-log-bar').forEach((btn) => {
+      btn.addEventListener('click', () => setLogCollapsed(!S.logCollapsed));
+    });
 
     // 按住前进
     const fwd = D.forward;
@@ -2519,6 +2564,10 @@
         askHost: askHost,
         proxyEndpoint: proxyEndpointFor,
         postToHost: postToHost,
+        // 聊天记录是【共用】的 —— 景点屏里 AI 的回答、宠物说的话,
+        // 都写进同一份 S.log, 街景页那条窄条和景点屏那条一起显示。
+        pushLog: pushLog,
+        setLogCollapsed: setLogCollapsed,
         onEnter: function () { enterSight('list'); },
         onLeave: function () { enterDeck(); }
       });
