@@ -614,6 +614,11 @@
     const question = String((D.askInput && D.askInput.value) || '').trim()
       || ('你现在看到了什么？' + ((S.poi && S.poi.label) ? '这是' + S.poi.label + '的哪儿？' : ''));
 
+    // 点发送就把输入框清掉 —— 下次直接能打字, 不用先手动删一遍。
+    //   跟街景版一个口径 (cove-sandbox.js: 发送时先取 v 再清空)。
+    //   ⚠️ 上面两个 early-return (没选照片 / S.busy) 不能清 —— 那时候根本没发出去。
+    if (D.askInput) D.askInput.value = '';
+
     // 提问 = 想看回答 → 记录自动展开一下 (跟街景一个口径)
     if (H.setLogCollapsed) H.setLogCollapsed(false);
     if (H.pushLog) H.pushLog('user', question);

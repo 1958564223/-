@@ -2167,32 +2167,34 @@
    * 「谁陪你出门」下拉。
    * 不同用户、不同聊天对象都不一样 —— 有的用户同时有好几个 AI,
    * 跟谁出门得他自己挑, 不能替他写死一个。
+   *
+   * ⚠️ 2026-12-05 用户反馈: 景点三屏共用底栏里那个 (2026-12-04 加的) 【删掉】——
+   *   「这个跟谁出门在旅行社首页就选了, 没必要显示在这里挡视野吧」。
+   *   角色仍然选得到: ① 码头页 (旅行社首页) 那个下拉照旧;
+   *   ② 景点页直接进来时, 宿主那边会兜底挑【最近聊过的那个】角色 (cove-walk-host.js 的 fallbackChat)。
    */
   function renderWhoSelect() {
-    // 2026-12-04: 码头页那个 + 景点三屏共用底栏那个 —— 两个都要渲染, 换人时两边同步
-    const sels = [D.whoSelect, D.whoSelectSight].filter(Boolean);
-    if (!sels.length) return;
+    const sel = D.whoSelect;
+    if (!sel) return;
+    sel.innerHTML = '';
     const list = S.chatOptions || [];
+    if (!list.length) {
+      const o = document.createElement('option');
+      o.value = '';
+      o.textContent = '（没有可选的角色）';
+      sel.appendChild(o);
+      sel.disabled = true;
+      return;
+    }
+    sel.disabled = false;
     const curId = S.hostChat ? S.hostChat.id : '';
-    sels.forEach((sel) => {
-      sel.innerHTML = '';
-      if (!list.length) {
-        const o = document.createElement('option');
-        o.value = '';
-        o.textContent = '（没有可选的角色）';
-        sel.appendChild(o);
-        sel.disabled = true;
-        return;
-      }
-      sel.disabled = false;
-      list.forEach((c) => {
-        const o = document.createElement('option');
-        o.value = c.id;
-        // 前面加「AI ·」—— 免得看成是在挑"你自己"(画面里的糖糖/房主就是用户本人)
-        o.textContent = 'AI · ' + (c.name || 'TA');
-        if (c.id === curId) o.selected = true;
-        sel.appendChild(o);
-      });
+    list.forEach((c) => {
+      const o = document.createElement('option');
+      o.value = c.id;
+      // 前面加「AI ·」—— 免得看成是在挑"你自己"(画面里的糖糖/房主就是用户本人)
+      o.textContent = 'AI · ' + (c.name || 'TA');
+      if (c.id === curId) o.selected = true;
+      sel.appendChild(o);
     });
   }
 
@@ -2264,7 +2266,6 @@
     D.card = $('cove-card');
     D.placeInput = $('cove-place-input');
     D.whoSelect = $('cove-who-select');
-    D.whoSelectSight = $('cove-sight-who-select');
     D.go = $('cove-go');
     D.cloud = $('cove-cloud');
     D.deckGear = $('cove-deck-gear');
@@ -2360,25 +2361,20 @@
     }
 
     // 「谁陪你出门」: 换了人 → 告诉宿主, 宿主换人设/记忆/名字
-    // ⚠️ 码头页那个 + 景点三屏共用底栏那个 —— 同一个逻辑, 换完两边都同步
-    const onPickWho = (srcSel) => {
-      const id = srcSel.value;
-      if (!id) return;
-      const picked = (S.chatOptions || []).filter((c) => c.id === id)[0];
-      S.aiName = picked ? String(picked.name || '') : '';
-      S.aiChatId = id;              // 立刻换, 不等宿主回话
-      loadPack('ai');               // 陪走的小人跟着换 (每个角色各一套)
-      renderPackList('ai');
-      // 两个下拉框显示同一个值 (用户在景点页换的, 回码头页也得是同一个)
-      [D.whoSelect, D.whoSelectSight].forEach((s) => {
-        if (s && s !== srcSel) { try { s.value = id; } catch (e) { /* ignore */ } }
+    // ⚠️ 只剩码头页 (旅行社首页) 那一个了 —— 景点三屏底栏里那个 2026-12-05 按用户要求删了 (挡视野)
+    if (D.whoSelect) {
+      D.whoSelect.addEventListener('change', () => {
+        const id = D.whoSelect.value;
+        if (!id) return;
+        const picked = (S.chatOptions || []).filter((c) => c.id === id)[0];
+        S.aiName = picked ? String(picked.name || '') : '';
+        S.aiChatId = id;              // 立刻换, 不等宿主回话
+        loadPack('ai');               // 陪走的小人跟着换 (每个角色各一套)
+        renderPackList('ai');
+        postToHost({ type: 'cove:pickChat', chatId: id });
+        setDeckStatus('「' + S.aiName + '」跟你出门了。');
       });
-      postToHost({ type: 'cove:pickChat', chatId: id });
-      setDeckStatus('「' + S.aiName + '」跟你出门了。');
-    };
-    [D.whoSelect, D.whoSelectSight].forEach((sel) => {
-      if (sel) sel.addEventListener('change', () => onPickWho(sel));
-    });
+    }
 
     // 离开沙盒 —— 宿主那边会把 iframe 收掉
     if (D.exit) {

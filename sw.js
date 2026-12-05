@@ -2130,7 +2130,25 @@
 //   · ?v= bump: memory-summary.js 0.0.44→0.0.45。
 //   ⚠️ CACHE_VERSION 必须 bump: 主 index.html 自己不带 ?v=, SW 对它是 cache-first ——
 //     不 bump 就一直发旧 index.html, 宿主那个新 ?v= 根本到不了手机。
-const CACHE_VERSION = 'v0.2.151.0';
+// 2026-12-05 v0.2.152.0 —— 景点单图页: 底栏去掉「跟谁出门」+ 提问框发完自动清空
+//   · 现象 (用户实测): 景点三屏共用底栏里那个「跟谁出门」下拉挡视野 ——
+//     「这个跟谁出门在旅行社首页就选了, 没必要显示在这里挡视野吧」。
+//     另一个: 聊天输入框发出去了字还留在框里, 下次输入得先手动删。
+//   · 改法:
+//     · cove-sandbox/index.html: 删掉 #cove-sight-foot 里的 .cove-sight-who 整块
+//       (含 <select id="cove-sight-who-select">); 角色改由码头页 (旅行社首页)
+//       那个下拉选, 直接进景点页时宿主那边兜底挑【最近聊过的那个】角色。
+//     · modules/cove-sandbox.js: renderWhoSelect 只渲染码头页那一个; change 只绑一个。
+//     · modules/cove-sight.css: 删掉 .cove-sight-who 那段深色配色。
+//     · modules/cove-sight.js: askAi() 取到 question 之后立刻 D.askInput.value = ''
+//       (跟街景版一个口径; 没选照片/正在忙这两个 early-return 不清)。
+//   · ?v= bump: cove-sight.css 0.0.2→0.0.3、cove-sight.js 0.0.3→0.0.4、
+//     cove-sandbox.js 0.2.2→0.2.3、cove-sandbox/index.html 0.2.0→0.2.1
+//     (在 modules/cove-walk-host.js 的 iframe src 里)、cove-walk-host.js 0.1.8→0.1.9
+//     (在主 index.html 里)。
+//   ⚠️ CACHE_VERSION 必须 bump: 主 index.html 自己不带 ?v=, SW 对它是 cache-first ——
+//     不 bump 就一直发旧 index.html, 宿主那个新 ?v= 根本到不了手机。
+const CACHE_VERSION = 'v0.2.152.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
