@@ -339,6 +339,90 @@ ${interjectionList}
     }
   }
 
+  /**
+   * 「说话的具体形状」收尾段落 (活人感 / 压八股 / 压"乌鸦嘴")
+   *
+   * ⚠️ 为什么硬编码在这里, 而不只写进 settings-presets.js 的默认预设:
+   *   默认预设的 single 模板末尾已经有 Part 6 (settings-presets.js: HUMAN_TONE_SINGLE_BLOCK)。
+   *   但 getActiveChatPrompt() 允许用户用 customChatPromptSingle 【整段顶掉】默认预设。
+   *   对这类用户, 写在预设里的 Part 6 完全看不到 —— AI 永远不会知道这些规则。
+   *   → 默认预设用户走【模板里的那份】; 自定义预设用户走【这里追加的这一份】。
+   *     两边内容是同一个常量, 不会重复。
+   *
+   * 追加位置: 必须在【整段提示词的最后】。
+   *   LLM 对最后读到的指令权重最高 —— 具体规则要压在抽象鼓励
+   *   ("充满人气""活人感")后面, 才能压住助手腔。
+   */
+  function buildHumanTonePromptBlock(chat) {
+    try {
+      if (!chat || chat.isGroup) return '';
+      const gs = (typeof state !== 'undefined' && state) ? state.globalSettings : null;
+      if (!gs || !gs.customChatPromptEnabled) return '';  // 默认预设自带 Part 6, 追加会重复
+      const custom = (gs.customChatPromptSingle || '').trim();
+      if (!custom) return '';
+      const getBlock = window.getHumanTonePromptBlock;
+      if (typeof getBlock !== 'function') return '';
+      return '\n\n---\n\n' + getBlock();
+    } catch (e) {
+      console.warn('[活人感] 生成说话风格 prompt 段落失败:', e);
+      return '';
+    }
+  }
+
+  /**
+   * 「口头禅监测」段落 (modules/style-selfcheck.js)
+   *
+   * 【这是什么】
+   *   运行时统计【这个模型刚才说的话】, 找出它高频重复的词/句式,
+   *   生成一段有具体证据的提醒 ("『其实』你用了 6 次") 拼到提示词【最后】。
+   *
+   * 【为什么必须是"运行时统计"而不是写死在提示词里】
+   *   八股词因模型而异 (GPT 是"不是…而是…", DeepSeek 是"其实/也是"这类高频词),
+   *   提示词里写"别用口头禅"是空话 —— 只有统计过才知道它到底在重复什么。
+   *   而且给具体次数, 模型才执行得了 (跟 Part 6 的"输入→正确输出"同一套原则)。
+   *
+   * 【为什么拼在最后】
+   *   LLM 对最后读到的指令权重最高, 而且这里是【对这一轮说的话的具体指控】,
+   *   放在抽象鼓励后面才压得住。
+   */
+  function buildStyleSelfCheckBlock(chat) {
+    try {
+      const mod = window.StyleSelfCheck;
+      if (!mod || typeof mod.buildStyleSelfCheckBlock !== 'function') return '';
+      return mod.buildStyleSelfCheckBlock(chat) || '';
+    } catch (e) {
+      console.warn('[风格自检] 生成提示段落失败:', e);
+      return '';
+    }
+  }
+
+  /**
+   * 「语气范例」段落 (modules/style-few-shot.js)
+   *
+   * 【是什么】
+   *   用户在【角色设置 → 语气范例】里贴的"这个角色真实说过的话",
+   *   每次对话拼到提示词末尾当示范 (few-shot)。
+   *
+   * 【为什么放提示词末尾, 不塞进 messages 当对话历史】
+   *   塞进 messages → 模型会当成"我们之间真发生过" → 直接制造共同回忆幻觉。
+   *   放提示词末尾 → 模型清楚那是【示范】, 语气学得到, 记忆不污染。
+   *   所以块尾那句"范例里的事别当成共同经历"是必须的, 不能删。
+   *
+   * 【顺序】
+   *   范例(目标示范) → 风格锚(连续性) → 口头禅监测(具体指控)
+   *   末尾权重最高, 所以最具体的那块放最后。
+   */
+  function buildStyleFewShotBlock(chat) {
+    try {
+      const mod = window.StyleFewShot;
+      if (!mod || typeof mod.buildFewShotBlock !== 'function') return '';
+      return mod.buildFewShotBlock(chat) || '';
+    } catch (e) {
+      console.warn('[语气范例] 生成提示段落失败:', e);
+      return '';
+    }
+  }
+
   function setGlobalAiGenerationFlags(active) {
     window.isGenerating = !!active;
     window.inFlight = !!active;
@@ -4667,8 +4751,11 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
           // 变量记忆移到 system 最前面 (v0.2.30.5+)
           // 原因:之前塞在 "## 3. 你的长期记忆" 下面,被两个"长期记忆"标题夹住,LLM 注意力掉到中后段
           // 改后:独立一级标题放 system 开头,LLM 必读
+          // ⚠️ 2026-12-05: 标题原来是 "(最高优先级,必须视为亲身经历)" —— 单向压力,
+          //   逼模型"表现出记得" → 记忆里没有的事它会自己补齐 (实测编出"那天谁肚子疼了")。
+          //   改成双向口径: 列出来的都真, 没列的没发生过 (边界块在 vector-memory.js 里, 紧贴列表)。
           if (resolvedMemoryContextForPrompt && resolvedMemoryContextForPrompt.trim()) {
-            systemPrompt = '# ⚠️ 你的近期真实记忆 (最高优先级,必须视为亲身经历)\n' + resolvedMemoryContextForPrompt + '\n\n---\n\n' + systemPrompt;
+            systemPrompt = '# 📁 你的记忆档案（列出来的都真，没列的就没发生过）\n' + resolvedMemoryContextForPrompt + '\n\n---\n\n' + systemPrompt;
           }
 
           systemPrompt = processPromptWithSettings(systemPrompt, 'single');
@@ -4683,6 +4770,19 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
           // 热点日报注入（2026-07-02 新增，替换原豆瓣）：开启时才注入，软提示
           const hotNewsContextSingle = await getHotNewsContextForPrompt(chat);
           if (hotNewsContextSingle) systemPrompt += '\n\n' + hotNewsContextSingle;
+
+          // 【活人感收尾】"说话的具体形状" —— 必须拼在【整段提示词的最后】。
+          //   末尾权重最高, 具体规则才能压住前面的抽象鼓励("充满人气""活人感")。
+          //   自定义预设用户: 模板里的 Part 6 被整段顶掉了看不到, 这里补上 (同一常量)。
+          systemPrompt += buildHumanTonePromptBlock(chat);
+
+          // 【语气范例 · 2026-12-05】这个角色真实说过的话 (用户自己在角色设置里贴的)。
+          //   先给"目标示范"。
+          systemPrompt += buildStyleFewShotBlock(chat);
+
+          // 【口头禅监测 · 2026-12-05】拼在【整段提示词的最后】。
+          //   内容是这个模型【最近实际说出口的话】统计出来的 —— 具体证据, 不是抽象禁令。
+          systemPrompt += buildStyleSelfCheckBlock(chat);
 
           messagesPayload = filteredHistory.map(msg => {
             // 处理系统消息（旁白和系统通知）
@@ -7964,6 +8064,17 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
         }
 
         if (aiMessage) {
+          // 【口头禅监测 · 2026-12-05】把 AI 自己说的台词喂进统计器。
+          //   必须在【消息落库这一刻】喂 —— 之后没法靠回读 chat.history 统计
+          //   (消息本体在 IndexedDB 的 messages 表里, 内存里的 history 常常是空的)。
+          //   只算"说出口的话": 旁白/工具动作/离线文本都不算。
+          try {
+            if (window.StyleSelfCheck && !chat.isGroup
+                && (!aiMessage.type || aiMessage.type === 'text')
+                && typeof aiMessage.content === 'string' && aiMessage.content.trim()) {
+              window.StyleSelfCheck.recordAiText(chat, aiMessage.content);
+            }
+          } catch (e) { /* 统计失败绝不能影响聊天 */ }
           if (window.messageStore) {
             await window.messageStore.addMessageToChat(chat, aiMessage);
           } else {
@@ -8444,6 +8555,15 @@ ${linkedContents}
       const hotNewsContextPropel = await getHotNewsContextForPrompt(chat);
       if (hotNewsContextPropel) systemPrompt += '\n\n' + hotNewsContextPropel;
 
+      // 【活人感收尾】同单聊路径: 推进模式也是角色开口, 一样要压住助手腔
+      systemPrompt += buildHumanTonePromptBlock(chat);
+
+      // 【语气范例】同单聊路径
+      systemPrompt += buildStyleFewShotBlock(chat);
+
+      // 【口头禅监测】同单聊路径
+      systemPrompt += buildStyleSelfCheckBlock(chat);
+
       const messagesForApi = historySlice.map(msg => ({
         role: msg.role,
         content: String(msg.content)
@@ -8532,6 +8652,14 @@ ${linkedContents}
           }
           continue;
         }
+        // 【口头禅监测 · 2026-12-05】推进模式说的话也算进统计 (同一套口径)
+        try {
+          if (window.StyleSelfCheck && !chat.isGroup
+              && (!aiMessage.type || aiMessage.type === 'text')
+              && typeof aiMessage.content === 'string' && aiMessage.content.trim()) {
+            window.StyleSelfCheck.recordAiText(chat, aiMessage.content);
+          }
+        } catch (e) { /* 统计失败绝不能影响聊天 */ }
         if (window.messageStore) {
           await window.messageStore.addMessageToChat(chat, aiMessage);
         } else {

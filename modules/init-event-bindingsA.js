@@ -3635,6 +3635,9 @@ window.initEventBindingsA = async function(state, db) {
         document.getElementById('chat-show-seconds-switch').checked = chat.settings.showSeconds !== undefined ? chat.settings.showSeconds : (state.globalSettings.showSeconds || false);
         document.getElementById('enable-tts-switch').checked = chat.settings.enableTts !== false;
         document.getElementById('ai-persona').value = chat.settings.aiPersona;
+        // 语气范例 (few-shot) —— 跟着角色走, 空的显示空串
+        const fewShotEl = document.getElementById('ai-style-few-shot');
+        if (fewShotEl) fewShotEl.value = chat.settings.styleFewShot || '';
         
         // 动态年龄设置回显
         document.getElementById('ai-dynamic-age-toggle').checked = chat.settings.enableDynamicAge || false;
@@ -3842,6 +3845,7 @@ window.initEventBindingsA = async function(state, db) {
 
         const inputsToWatch = [
           'ai-persona', 'my-persona', 'max-memory',
+          'ai-style-few-shot',
           'linked-memory-count', 'auto-memory-toggle', 'auto-memory-interval',
           'diary-mode-toggle', 'structured-memory-toggle',
           'offline-mode-toggle', 'offline-min-length-input',
@@ -4180,6 +4184,9 @@ window.initEventBindingsA = async function(state, db) {
         if (!newOriginalName) return alert('对方本名不能为空！');
         chat.originalName = newOriginalName;
         chat.settings.aiPersona = document.getElementById('ai-persona').value;
+        // 语气范例 (few-shot) —— 空的就存空串, 免得留 undefined
+        const fewShotInput = document.getElementById('ai-style-few-shot');
+        chat.settings.styleFewShot = fewShotInput ? fewShotInput.value : '';
         
         // 保存动态年龄设置
         chat.settings.enableDynamicAge = document.getElementById('ai-dynamic-age-toggle').checked;

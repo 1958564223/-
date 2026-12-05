@@ -136,7 +136,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <script src="notification-manager.js?v=0.0.36" defer></script>
   <script src="character-generator.js?v=0.0.38" defer></script>
   <script src="structured-memory.js?v=0.0.36" defer></script>
-  <script src="vector-memory.js?v=0.0.46" defer></script>
+  <script src="vector-memory.js?v=0.0.47" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
   <!-- 拆分后的模块（按依赖顺序加载） -->
@@ -159,7 +159,11 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <script src="modules/chat-interface.js?v=0.0.39" defer></script>
   <script src="modules/chat-input.js?v=0.0.36" defer></script>
   <!-- 第四层：AI 核心 -->
-  <script src="modules/ai-response.js?v=0.0.69" defer></script>
+  <!-- 🆕 2026-12-05 口头禅监测器 + 动态风格锚 (统计这个模型刚说的话, 找出它重复的词/句式)
+       必须排在 ai-response.js 前面 —— ai-response.js 在运行时调 window.StyleSelfCheck -->
+  <script src="modules/style-selfcheck.js?v=0.0.1" defer></script>
+  <script src="modules/style-few-shot.js?v=0.0.1" defer></script>
+  <script src="modules/ai-response.js?v=0.0.72" defer></script>
   <script src="modules/ai-group.js?v=0.0.52" defer></script>
   <!-- 第五层：功能模块 -->
   <script src="modules/music-player.js?v=0.0.46" defer></script>
@@ -180,7 +184,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <script src="modules/message-actions.js?v=0.0.37" defer></script>
   <script src="modules/nai-imagen.js?v=0.0.37" defer></script>
   <script src="modules/backup-import-export.js?v=0.0.40" defer></script>
-  <script src="modules/settings-presets.js?v=0.0.96" defer></script>
+  <script src="modules/settings-presets.js?v=0.0.97" defer></script>
   <script src="modules/chat-settings-presets.js?v=0.0.37" defer></script>
   <!-- 🔴 2026-11-27 新增: 角色设置页「AI 后台活动」面板 UI -->
   <script src="modules/bg-activity-panel.js?v=0.1.0" defer></script>
@@ -262,7 +266,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- PIN/城市（依赖 DOM） -->
   <script src="modules/init-pin-city.js?v=0.0.37" defer></script>
   <!-- 事件绑定和功能（依赖 state, db） -->
-  <script src="modules/init-event-bindingsA.js?v=0.0.55" defer></script>
+  <script src="modules/init-event-bindingsA.js?v=0.0.56" defer></script>
   <script src="modules/init-event-bindingsB.js?v=0.0.47" defer></script>
   <script src="modules/init-features.js?v=0.0.48" defer></script>
   <!-- Cinema Room (v0.1.0, 2026-10-04 第一阶段): 家庭影院模块。
@@ -5137,6 +5141,21 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
             <div class="settings-item-block" id="ai-persona-group">
                 <label>对方人设 (AI Persona)</label>
                 <textarea id="ai-persona" rows="3" class="settings-textarea" placeholder="输入详细的角色设定..."></textarea>
+            </div>
+
+            <!-- 🆕 2026-12-05 语气范例 (few-shot): 这个角色真实说过的话, 每次对话拼到提示词末尾当示范。
+                 存在 chat.settings.styleFewShot, 跟着角色走 (备份导出也带着)。
+                 格式: 一行一句 "谁：内容"。说话人等于角色名的那行 = 角色说的, 其他 = 用户说的。
+                 例:
+                   用户：刚忙完
+                   沈清越：靠 终于完了 -->
+            <div class="settings-item-block" id="ai-style-few-shot-group">
+                <label>语气范例 (这个角色真实说过的话)</label>
+                <textarea id="ai-style-few-shot" rows="6" class="settings-textarea" placeholder="一行一句, 格式：&#10;用户：刚忙完&#10;沈清越：靠 终于完了&#10;&#10;（说话人等于角色名的算角色说的, 其他算你说的）"></textarea>
+                <div style="font-size: 11px; color: var(--text-secondary); margin-top: 5px; line-height: 1.5;">
+                    贴几段这个角色语气最好的对话, AI 会照着这个语气说话。留空 = 不用。<br>
+                    ⚠️ 范例只用来学说话方式, 里面的事不会被当成你们共同的回忆。
+                </div>
             </div>
 
             <div class="settings-item-block" id="ai-birthday-group">
