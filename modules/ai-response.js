@@ -4675,6 +4675,25 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
           let aiAgeContext = getDynamicAgeContext(chat);
           let currencyExchangeContext = chat.settings.enableDynamicCurrency ? getCurrencyExchangeContext() : '';
 
+          // 【语气样本 · 2026-12-05】记下本轮用户说了什么。
+          //   两个用处:
+          //     ① 落库时判断 AI 这条回复"接不接得住话"(没接话 + 转去关心身体 = 乌鸦嘴, 不进好样本池)
+          //     ② 生成提示词时, 用户这句跟范例太像就跳过那组 (防模型直接背范例答案)
+          //   必须在【拼提示词之前】设 —— 范例块和监测块都要读它。
+          try {
+            if (window.StyleSelfCheck && typeof window.StyleSelfCheck.setPendingUserText === 'function') {
+              let lastUserText = '';
+              for (let i = filteredHistory.length - 1; i >= 0; i--) {
+                const um = filteredHistory[i];
+                if (um && um.role === 'user' && typeof um.content === 'string' && um.content.trim()) {
+                  lastUserText = um.content;
+                  break;
+                }
+              }
+              window.StyleSelfCheck.setPendingUserText(chatId, lastUserText);
+            }
+          } catch (e) { /* 统计失败不能影响聊天 */ }
+
           let resolvedMemoryContextForPrompt = '';
           const memModeSingle = chat.settings.memoryMode || (chat.settings.enableStructuredMemory ? 'structured' : 'diary');
           // 双源注入：日记为主 + 向量为辅 (任何模式都生效)
@@ -8487,6 +8506,14 @@ ${linkedContents}
 
       let aiAgeContext = getDynamicAgeContext(chat);
       let currencyExchangeContext = chat.settings.enableDynamicCurrency ? getCurrencyExchangeContext() : '';
+
+      // 【语气样本】推进模式是 AI 主动开口, 用户这轮没说话 → 把用户输入清空,
+      //   否则会拿上一轮的用户消息去判"接不接得住话", 判错。
+      try {
+        if (window.StyleSelfCheck && typeof window.StyleSelfCheck.setPendingUserText === 'function') {
+          window.StyleSelfCheck.setPendingUserText(chatId, '');
+        }
+      } catch (e) { /* 统计失败不能影响聊天 */ }
 
       let systemPromptTemplate = window.getActiveChatPrompt ? window.getActiveChatPrompt('single') : '';
       

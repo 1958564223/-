@@ -2073,6 +2073,13 @@
     const chat = state.chats[chatId];
     if (!chat) return;
 
+    // 【动态挖掘 · 回扫老历史】进会话就把历史里写得好的旧回复挖成语气参照。
+    //   不等用户先聊几十轮 —— 第一句话就有参照物可用。
+    //   只读 messages 表, 不碰聊天记录本身。
+    try {
+      window.StyleSelfCheck?.ensureSeeded?.(chat);
+    } catch (e) { /* 不影响进会话 */ }
+
     // 检查是否有待处理的购物车清空通知
     if (chat.pendingCartClearNotification && !chat.isGroup) {
       const notification = chat.pendingCartClearNotification;

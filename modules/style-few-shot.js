@@ -27,13 +27,19 @@
   'use strict';
 
   const MAX_TURNS = 8;             // 最多用几轮 (多了稀释注意力)
+  const TURNS_PER_ROUND = 2;       // 每轮实际给几组 (轮换, 防复读)
   const MAX_USER_LEN = 200;        // 单轮用户句截断
   const MAX_AI_LEN = 300;          // 单轮 AI 句截断
   const MAX_TOTAL_CHARS = 4000;    // 整块上限
+  const SIM_SKIP = 0.6;            // 用户当前这句跟范例太像 → 跳过那组 (防复读)
 
   const AI_ALIASES = new Set([
     'ai', 'assistant', 'gpt', 'gemini', 'claude', '模型', '机器人',
-    'assistantai', 'bot', 'chatgpt'
+    'assistantai', 'bot', 'chatgpt',
+    // ⚠️ "你" 必须算 AI 轮 —— buildFewShotBlock 生成的范例就是 "用户：… / 你：…" 这种格式,
+    //    解析时如果把"你"当用户轮, 范例会变成【用户说了两句、AI 一句没说】, 整段失效。
+    //    风险很低: 用户在自己的记录里自称是"我"或名字, 不会自称"你"。
+    '你'
   ]);
 
   /**
@@ -88,6 +94,22 @@
     return str.length > max ? str.slice(0, max) + '…' : str;
   }
 
+  /** 两段话的相似度 (2 字滑窗的 Jaccard) */
+  function similarity(a, b) {
+    const grams = (t) => {
+      const set = new Set();
+      const runs = String(t || '').match(/[\u4e00-\u9fff]+/g) || [];
+      for (const r of runs) for (let i = 0; i + 2 <= r.length; i++) set.add(r.slice(i, i + 2));
+      return set;
+    };
+    const A = grams(a);
+    const B = grams(b);
+    if (!A.size || !B.size) return 0;
+    let inter = 0;
+    for (const g of A) if (B.has(g)) inter++;
+    return inter / (A.size + B.size - inter);
+  }
+
   /**
    * 生成要拼到 system prompt 末尾的范例块。
    * 没填 / 解析不出东西 → 返回 '' (不拼任何东西)。
@@ -110,9 +132,35 @@
         turns = turns.slice(-MAX_TURNS);
       }
 
+      // ⚠️ 【防复读】用户当前这句话跟范例的 user 句太像 → 跳过那组。
+      //   否则用户问同样的问题, 模型会直接把范例里的答案背出来 —— 示范变成指标。
+      let currentUser = '';
+      try {
+        if (window.StyleSelfCheck && typeof window.StyleSelfCheck.getPendingUserText === 'function') {
+          currentUser = window.StyleSelfCheck.getPendingUserText(chat.id || chat.chatId) || '';
+        }
+      } catch (e) { /* 拿不到就算了, 轮换已经够防复读 */ }
+
+      const usable = turns.filter((t) => {
+        if (!currentUser || !t.user) return true;
+        return similarity(currentUser, t.user) < SIM_SKIP;
+      });
+      const pool = usable.length ? usable : turns;
+
+      // ⚠️ 【轮换】每轮只给 TURNS_PER_ROUND 组, 游标往前推 ——
+      //   全部 8 组一直挂着, 模型会记住"该说哪几句"; 轮换掉它学到的是分布, 不是句子。
+      const take = Math.min(TURNS_PER_ROUND, pool.length);
+      const cursor = Number(chat.settings?.fewShotCursor || 0) % pool.length;
+      const picked = [];
+      for (let k = 0; k < take; k++) {
+        const t = pool[(cursor + k) % pool.length];
+        if (t && !picked.includes(t)) picked.push(t);
+      }
+      if (chat.settings) chat.settings.fewShotCursor = (cursor + take) % pool.length;
+
       const lines = [];
       let total = 0;
-      for (const t of turns) {
+      for (const t of picked) {
         if (t.user) {
           const u = truncate(t.user, MAX_USER_LEN);
           total += u.length;
@@ -130,7 +178,8 @@
         + '下面是同一个人真实说过的话。照这个语气、这个节奏、这个长度说:\n\n'
         + lines.join('\n')
         + '\n\n(这些只是【说话方式】的范例, 不是真的发生过的事。'
-        + '你自己经历过什么, 只看记忆。范例里的事别当成咱们共同经历。)';
+        + '你自己经历过什么, 只看记忆。范例里的事别当成咱们共同经历。'
+        + '这两句是给你学语气的, 别原样背。)';
     } catch (e) {
       console.warn('[语气范例] 生成失败:', e);
       return '';
