@@ -2337,7 +2337,54 @@
 //   · ?v= bump: style-selfcheck.js 0.0.2→0.0.3、chat-interface.js 0.0.39→0.0.40。
 //   ⚠️ CACHE_VERSION 必须 bump: 主 index.html 自己不带 ?v=, SW 对它是 cache-first ——
 //     不 bump 就一直发旧 index.html, 宿主那个新 ?v= 根本到不了手机。
-const CACHE_VERSION = 'v0.2.158.0';
+// 2026-12-05 v0.2.159.0 —— 修两个 bug: 普通文本混入语气声 + "undefined" 气泡
+//   · 用户原话: "早就在那些正常文本里的语气词不爽很久了"
+//   · 【根因 1: 语气声标签】(chuckle)(breath)(sighs)(emm)… 是 MiniMax TTS 的
+//     【语气声控制标签】, 只在语音消息里有意义 (发给 MiniMax 才发声)。
+//     普通文本消息没有 TTS, 这些标签在气泡里就是纯噪音, 直接露给用户看。
+//     而 Part 6 的活人感提示词还【鼓励】模型在普通文本里写它们 ——
+//     实测用户语料 77 条 AI 消息里 43 条 (56%) 带标签。
+//   · 修法 (三层):
+//     ① 治本(提示词): Part 6 第四条从"（chuckle）（breath）（sighs）这种形式可以有"
+//        改成"情绪写进句子里" + 正例(想笑就写"你倒是会算") + 陈述事实
+//        (这类标签只属于语音消息, 普通文字里写了系统会直接删掉)。
+//        —— 不写纯否定式禁令 (否定式禁令会激活被禁模式), 给正例。
+//     ② 保底(落库层): 新增 tts-expression.js 的 stripTtsTagsForPlainText /
+//        normalizePlainTextContent, 在【AI 文本消息落库前】剥掉语气声 +
+//        <#x#> 停顿标记 + [[语音:x]] 指令。5 个落库点全部接上:
+//        ai-response.js ×2 (单聊主路径 + 群聊路径)、ai-group.js、message-actions.js、cphone.js。
+//        ⚠️ 剥在【落库前】而不是显示层 —— 落库前剥, 下一轮进 messages 的历史也是干净的,
+//        模型不会看到"自己上一轮说过 (chuckle)"而继续学。
+//        ⚠️ 语音消息不受影响 (走 type=voice_message, 语气声必须原样发给 MiniMax)。
+//     ③ 防御(自动挖掘): style-selfcheck.js 的 judgeSample 拦掉 undefined/null/NaN,
+//        免得"undefined"被当好样本挖进语气池。
+//   · 【根因 2: "undefined" 气泡】旧代码写的是 String(msgData.content || msgData.message),
+//     两个字段都空时 String(undefined) === "undefined" —— 用户气泡里凭空冒出一句字面量
+//     "undefined"。实测用户语料里 12/04 08:11 和 12/05 00:21 各有一条。
+//     → 修法: 空内容直接【跳过这条消息】(continue), 不生成空气泡。
+//   · 回归(用用户真实语料跑): 修前 43 条带标签 + 2 条 undefined;
+//     修后 残留标签 0 条, 剥完没内容被丢弃 2 条 (就是那两条 undefined)。
+//   · ⚠️ 【语音消息不受影响】(2026-12-05 用户专门问的):
+//     语音语气声照常能用。端到端实测:
+//       模型产出 "(chuckle) 你终于来了！(breath) 等你好久了。"
+//       → 落库 (case 'voice_message' 是 content: msgData.content, 原样) 一字不变
+//       → speechText "(chuckle) 你终于来了！<#0.26#>(breath) 等你好久了。<#0.22#>"
+//       → 发给 MiniMax 的那一份里 (chuckle)(breath) 还在 → 会真的发声。
+//     git diff 佐证: tts-expression.js 【纯新增零删除】, parseTtsExpression /
+//     sanitizeForMiniMax / insertSpeechBreaks / stripInterjections /
+//     stripTtsTagsForDisplay / 19 项白名单 一个都没动。
+//     顺带说明: 语音控制协议本来就有"【只对语音消息有效】"(ai-response.js:258),
+//     但同一段里"## 2) 句中语气声 (可以放心用)"没限定只在语音, 再叠上 Part 6
+//     "（chuckle）（breath）（sighs）这种形式可以有"(在提示词最末尾, 权重最高)
+//     → 三处口径打架, Part 6 赢了, 普通文本 56% 带标签。
+//     现在 Part 6 改成"这类标签只属于语音消息", 跟 :258 口径一致了, 矛盾消失。
+//   · ?v= bump: tts-expression.js 0.0.3→0.0.4、ai-response.js 0.0.73→0.0.74、
+//     ai-group.js 0.0.52→0.0.53、message-actions.js 0.0.37→0.0.38、
+//     cphone.js 0.0.36→0.0.37、settings-presets.js 0.0.97→0.0.98、
+//     style-selfcheck.js 0.0.3→0.0.4。
+//   ⚠️ CACHE_VERSION 必须 bump: 主 index.html 自己不带 ?v=, SW 对它是 cache-first ——
+//     不 bump 就一直发旧 index.html, 宿主那个新 ?v= 根本到不了手机。
+const CACHE_VERSION = 'v0.2.159.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

@@ -261,6 +261,61 @@
   }
 
   /**
+   * 普通文本消息专用: 摘掉所有 TTS 控制标签 (语气声 / 停顿 / [[语音:x]] 指令)。
+   *
+   * 【为什么普通文本也要剥】(2026-12-05 用户反馈)
+   *   "(breath)" "(sighs)" "(chuckle)" 是 MiniMax TTS 的【语气声控制标签】——
+   *   只有发给 MiniMax 才会真的发出那口气/那声笑。
+   *   普通文本消息【没有 TTS】, 这些标签在气泡里就是纯噪音, 而且会直接露给用户看。
+   *   更糟的是: Part 6 的活人感提示词曾经【鼓励】模型在普通文本里写它们,
+   *   于是模型一写就是一串 —— 实测用户语料里 77 条 AI 消息有 43 条 (56%) 带标签。
+   *
+   * 【与 stripTtsTagsForDisplay 的区别】
+   *   ① 剥完是空串时返回【空串】, 不退回原文。
+   *      一条只剩 "(chuckle)" 的文本消息本来就没有内容价值,
+   *      退回原文等于把标签又露给用户。调用方应据此【丢弃该条消息】。
+   *   ② 顺带摘掉 [[语音:xxx]] 指令 —— 那是语音消息的控制标记, 出现在文本里也是错的。
+   *
+   * ⚠️ 只用于【普通文本】。语音消息不能调用这个: 语气声要原样发给 MiniMax 才会发声。
+   *
+   * @param {string} text
+   * @returns {string} 剥干净后的文本; 剥完没内容时返回空串
+   */
+  function stripTtsTagsForPlainText(text) {
+    const raw = String(text == null ? '' : text);
+    if (!raw.trim()) return '';
+
+    let out = raw.replace(TTS_DIRECTIVE_RE, '');
+    out = stripPauseMarkers(stripInterjections(out))
+      // 摘掉语气声会留下 "你终于来了！ 等你好久了" 这种【中文标点后多一个空格】, 中文里毛糙
+      .replace(/([，。！？、；：…])[ \t]+(?=\S)/g, '$1')
+      .trim();
+    return out;
+  }
+
+  /**
+   * 普通文本消息内容规范化 —— 落库前统一走这个。
+   *
+   * 做两件事:
+   *   ① 摘掉 TTS 控制标签 (语气声 / 停顿 / [[语音:x]]) —— 普通文本里它们是纯噪音。
+   *   ② 拦掉"无效内容": 空串 / undefined / null / NaN。
+   *      起因 (2026-12-05): 旧代码写的是 String(msgData.content || msgData.message),
+   *      两个字段都空时 String(undefined) === "undefined",
+   *      于是用户气泡里凭空冒出一句字面量 "undefined"。
+   *      → 调用方拿到空串就【跳过这条消息】, 不要生成空气泡。
+   *
+   * @param {*} text
+   * @returns {string} 规范化后的文本; 无效时返回空串
+   */
+  function normalizePlainTextContent(text) {
+    const cleaned = stripTtsTagsForPlainText(text);
+    if (!cleaned) return '';
+    // 模型偶尔吐 undefined / null / NaN —— 当成空内容处理, 别让它进历史
+    if (/^(undefined|null|nan)$/i.test(cleaned)) return '';
+    return cleaned;
+  }
+
+  /**
    * 解析一条 AI 文本, 生成【只用于发往 MiniMax 的】speechText, 并抽出情绪参数。
    *
    * ⚠️ 本函数【不产出任何"给用户看的"文本】。这是有意为之:
@@ -332,8 +387,20 @@
     stripPauseMarkers: stripPauseMarkers,
     stripInterjections: stripInterjections,
     stripTtsTagsForDisplay: stripTtsTagsForDisplay,
+    stripTtsTagsForPlainText: stripTtsTagsForPlainText,
+    normalizePlainTextContent: normalizePlainTextContent,
     MAX_PAUSE_SECONDS: MAX_PAUSE_SECONDS,
     VALID_EMOTIONS: VALID_EMOTIONS,
     MINIMAX_INTERJECTIONS: MINIMAX_INTERJECTIONS
   };
+
+  // ============================================================
+  // 全局便捷入口 (2026-12-05)
+  //   各模块在【AI 文本消息落库前】统一调它:
+  //     const content = normalizePlainTextContent(msgData.content);
+  //   标签规则只在本文件实现 (见文件头"唯一集中地"约定), 别的模块不许再写一套。
+  //   为什么要有这个全局入口: ai-response / ai-group / message-actions / cphone
+  //   四个模块都有 AI 文本消息落库点, 各写一遍包装会散架。
+  // ============================================================
+  window.normalizePlainTextContent = normalizePlainTextContent;
 })();

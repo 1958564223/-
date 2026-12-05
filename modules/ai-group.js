@@ -941,12 +941,19 @@ ${qzoneStickerGuide}
             }
             continue;
           }
-          case 'text':
+          case 'text': {
+            // 2026-12-05: 剥掉普通文本里的语气声等 TTS 标签 + 拦空内容
+            const plainContent = normalizePlainTextContent(action.content);
+            if (!plainContent) {
+              console.warn(`AI "${chat.name}" 的文本消息内容为空, 已跳过`);
+              continue;
+            }
             aiMessage = {
               ...baseMessage,
-              content: action.content
+              content: plainContent
             };
             break;
+          }
           case 'ai_image':
             aiMessage = {
               ...baseMessage,

@@ -1453,12 +1453,20 @@
         case 'thought_chain': {
           continue;
         }
-        case 'text':
+        case 'text': {
+          // 2026-12-05: 剥掉普通文本里的语气声等 TTS 标签 + 拦空内容
+          //   旧写法 String(msgData.content || msgData.message) 会产出字面量 "undefined"
+          const plainContent = normalizePlainTextContent(msgData.content || msgData.message);
+          if (!plainContent) {
+            console.warn('[AI] 文本消息内容为空, 已跳过:', msgData);
+            continue;
+          }
           aiMessage = {
             ...baseMessage,
-            content: String(msgData.content || msgData.message)
+            content: plainContent
           };
           break;
+        }
         case 'sticker': {
           let found = false;
           if (msgData.url && msgData.meaning) {

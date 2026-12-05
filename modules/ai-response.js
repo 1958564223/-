@@ -2287,12 +2287,19 @@ ${linkedContents}
 
 
         switch (msgData.type) {
-          case 'text':
+          case 'text': {
+            // 2026-12-05: 剥掉普通文本里的语气声等 TTS 标签 + 拦空内容 (同单聊主路径)
+            const plainContent = normalizePlainTextContent(msgData.content);
+            if (!plainContent) {
+              console.warn('[AI] 文本消息内容为空, 已跳过:', msgData);
+              continue;
+            }
             aiMessage = {
               ...baseMessage,
-              content: msgData.content
+              content: plainContent
             };
             break;
+          }
           case 'sticker':
             if (msgData.meaning) {
               const sticker = findBestStickerMatch(msgData.meaning, state.userStickers);
@@ -7615,12 +7622,24 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
             continue;
           }
 
-          case 'text':
+          case 'text': {
+            // 2026-12-05 修两个 bug:
+            //   ① 普通文本里混进了 MiniMax 语气声标签 ((chuckle)(breath)(sighs)…)
+            //      —— 那是语音消息的控制标记, 文本里没有 TTS, 只会直接露在气泡上。
+            //   ② 旧写法 String(msgData.content || msgData.message) 在两个字段都空时
+            //      会产出字面量 "undefined", 用户气泡里凭空冒出一句 undefined。
+            // 统一走 normalizePlainTextContent: 剥标签 + 拦空内容。空的就跳过这条消息。
+            const plainContent = normalizePlainTextContent(msgData.content || msgData.message);
+            if (!plainContent) {
+              console.warn('[AI] 文本消息内容为空, 已跳过:', msgData);
+              continue;
+            }
             aiMessage = {
               ...baseMessage,
-              content: String(msgData.content || msgData.message)
+              content: plainContent
             };
             break;
+          }
           case 'sticker':
             if (msgData.meaning) {
               const sticker = findBestStickerMatch(msgData.meaning, state.userStickers);

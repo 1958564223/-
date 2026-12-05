@@ -311,6 +311,10 @@
     if (len < GOOD_LEN_MIN) reasons.push('太短');
     if (len > GOOD_LEN_MAX) reasons.push('太长');
 
+    // 无效内容 (模型偶尔吐 undefined / null) —— 绝不能当范例,
+    // 否则模型会学会回一句字面量 "undefined"。
+    if (/^(undefined|null|nan)$/i.test(t)) reasons.push('无效内容');
+
     const stale = STALE_WORDS.filter((w) => t.includes(w));
     if (stale.length) reasons.push('八股:' + stale.join(','));
 

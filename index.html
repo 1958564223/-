@@ -161,10 +161,10 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- 第四层：AI 核心 -->
   <!-- 🆕 2026-12-05 口头禅监测器 + 动态风格锚 (统计这个模型刚说的话, 找出它重复的词/句式)
        必须排在 ai-response.js 前面 —— ai-response.js 在运行时调 window.StyleSelfCheck -->
-  <script src="modules/style-selfcheck.js?v=0.0.3" defer></script>
+  <script src="modules/style-selfcheck.js?v=0.0.4" defer></script>
   <script src="modules/style-few-shot.js?v=0.0.2" defer></script>
-  <script src="modules/ai-response.js?v=0.0.73" defer></script>
-  <script src="modules/ai-group.js?v=0.0.52" defer></script>
+  <script src="modules/ai-response.js?v=0.0.74" defer></script>
+  <script src="modules/ai-group.js?v=0.0.53" defer></script>
   <!-- 第五层：功能模块 -->
   <script src="modules/music-player.js?v=0.0.46" defer></script>
   <script src="modules/ai-music.js?v=0.0.83" defer></script>
@@ -181,10 +181,10 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- v0.5.0 P12/P13: 视频通话 AI 说话口型 + 元音嘴型 (独立模块, 无外部依赖; 必须在 tts-audio.js 之前加载) -->
   <script src="modules/call-lip-sync.js?v=0.0.2" defer></script>
   <script src="modules/video-voice-call.js?v=0.0.91" defer></script>
-  <script src="modules/message-actions.js?v=0.0.37" defer></script>
+  <script src="modules/message-actions.js?v=0.0.38" defer></script>
   <script src="modules/nai-imagen.js?v=0.0.37" defer></script>
   <script src="modules/backup-import-export.js?v=0.0.40" defer></script>
-  <script src="modules/settings-presets.js?v=0.0.97" defer></script>
+  <script src="modules/settings-presets.js?v=0.0.98" defer></script>
   <script src="modules/chat-settings-presets.js?v=0.0.37" defer></script>
   <!-- 🔴 2026-11-27 新增: 角色设置页「AI 后台活动」面板 UI -->
   <script src="modules/bg-activity-panel.js?v=0.1.0" defer></script>
@@ -198,7 +198,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- 黑市拍卖已整块下线 (2026-12-01 用户拍板「连代码一起真删」): modules/auction.js 与
        #auction-screen 一并删除, 桌面图标位改成「旅行社」(云中漫步沙盒入口)。 -->
   <script src="modules/green-river.js?v=0.0.40" defer></script>
-  <script src="modules/cphone.js?v=0.0.36" defer></script>
+  <script src="modules/cphone.js?v=0.0.37" defer></script>
   <script src="modules/myphone.js?v=0.0.36" defer></script>
   <script src="modules/werewolf.js?v=0.0.37" defer></script>
   <!-- 读书屋 (2026-11-01): 存储层 + 宿主桥接。阅读室本体在 reading-sandbox/ 沙盒里。 -->
@@ -217,7 +217,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <script src="src/lib/tts/index.js?v=0.0.41" defer></script>
   <script src="src/lib/tts/settings-ui.js?v=0.0.40" defer></script>
   <!-- 2026-09-30 TTS 表达层: [[语音:emotion]] 解析 + MiniMax 2.8-HD interjection 白名单 -->
-  <script src="modules/tts-expression.js?v=0.0.3" defer></script>
+  <script src="modules/tts-expression.js?v=0.0.4" defer></script>
   <!-- 2026-10-09 双耳空间音频: HRIR 数据层必须在播放层之前加载(播放层要读它的 POSITIONS) -->
   <script src="src/lib/tts/binaural/hrir-data.js?v=0.0.1" defer></script>
   <!-- 2026-10-10 动态声相轨迹: 纯计算层(出声时间线检测 / 方位路径 / 关键帧编排) -->
