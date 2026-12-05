@@ -294,11 +294,34 @@
   }
 
   /**
+   * 宠物指令的【简化版】剥除 —— pet-action-directive.js 没加载时的保命兜底。
+   *
+   * 【为什么要兜底】
+   *   pet-action-directive.js 负责【精确】识别各种写法
+   *   (括号配对扫描 + 跳过引号里的内容), 而且它还会把指令【提取出来执行】。
+   *   它要是没加载上, 模型写在台词里的 pet_action 就会原样露在气泡上 ——
+   *   那正是 2026-12-05 用户截图里看到的现象。
+   *   这个简化版只保证"别外露", 不保证剥得完美
+   *   (宠物名里带全角括号时可能剩个尾巴, 比如 "')")。
+   *   → 宁可少剥干净一点, 也不能让整串指令露给用户。
+   *
+   * ⚠️ 它【只剥不执行】—— 真正干活的是 pet-action-directive.js。
+   */
+  const PET_ACTION_FALLBACK_RE = /[（(\[【]\s*pet_action\b[^)\]）】\n]*[)\]）】]?/gi;
+
+  function stripPetActionFallback(text) {
+    const raw = String(text == null ? '' : text);
+    if (!raw || raw.toLowerCase().indexOf('pet_action') < 0) return raw;
+    return raw.replace(PET_ACTION_FALLBACK_RE, '').trim();
+  }
+
+  /**
    * 普通文本消息内容规范化 —— 落库前统一走这个。
    *
-   * 做两件事:
+   * 做三件事:
    *   ① 摘掉 TTS 控制标签 (语气声 / 停顿 / [[语音:x]]) —— 普通文本里它们是纯噪音。
-   *   ② 拦掉"无效内容": 空串 / undefined / null / NaN。
+   *   ② 摘掉【宠物指令】残留 (pet_action) —— 那是给系统看的指令, 不该露在气泡上。
+   *   ③ 拦掉"无效内容": 空串 / undefined / null / NaN。
    *      起因 (2026-12-05): 旧代码写的是 String(msgData.content || msgData.message),
    *      两个字段都空时 String(undefined) === "undefined",
    *      于是用户气泡里凭空冒出一句字面量 "undefined"。
@@ -308,8 +331,25 @@
    * @returns {string} 规范化后的文本; 无效时返回空串
    */
   function normalizePlainTextContent(text) {
-    const cleaned = stripTtsTagsForPlainText(text);
+    let cleaned = stripTtsTagsForPlainText(text);
     if (!cleaned) return '';
+
+    // 宠物指令残留 (2026-12-05): 模型有时不按 JSON 写, 会把 pet_action 写成
+    //   Python 元组塞进台词里 —— "(pet_action, action='play', pet='张玄楼（安安）')"。
+    //   解析层 (ai-response.js 的 applyEmbeddedPetActions) 已经把它提取成真正的
+    //   pet_action 消息去执行了, 这里只负责把原文里的残留摘掉。
+    //   剥在【落库前】而不是显示层 → 下一轮进 messages 的历史也是干净的,
+    //   模型不会看到"自己上一轮写过 (pet_action, ...)"而继续学。
+    if (typeof window !== 'undefined') {
+      if (window.PetActionDirective && typeof window.PetActionDirective.strip === 'function') {
+        cleaned = window.PetActionDirective.strip(cleaned);
+      } else if (typeof window.stripPetActionFallback === 'function') {
+        // pet-action-directive.js 没加载上 → 用简化版兜底 (只剥不执行)
+        cleaned = window.stripPetActionFallback(cleaned);
+      }
+    }
+    if (!cleaned) return '';
+
     // 模型偶尔吐 undefined / null / NaN —— 当成空内容处理, 别让它进历史
     if (/^(undefined|null|nan)$/i.test(cleaned)) return '';
     return cleaned;
@@ -403,4 +443,6 @@
   //   四个模块都有 AI 文本消息落库点, 各写一遍包装会散架。
   // ============================================================
   window.normalizePlainTextContent = normalizePlainTextContent;
+  // 宠物指令的简化版兜底剥除 (pet-action-directive.js 没加载时用)
+  window.stripPetActionFallback = stripPetActionFallback;
 })();

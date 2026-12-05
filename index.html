@@ -163,7 +163,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
        必须排在 ai-response.js 前面 —— ai-response.js 在运行时调 window.StyleSelfCheck -->
   <script src="modules/style-selfcheck.js?v=0.0.4" defer></script>
   <script src="modules/style-few-shot.js?v=0.0.2" defer></script>
-  <script src="modules/ai-response.js?v=0.0.74" defer></script>
+  <script src="modules/ai-response.js?v=0.0.75" defer></script>
   <script src="modules/ai-group.js?v=0.0.53" defer></script>
   <!-- 第五层：功能模块 -->
   <script src="modules/music-player.js?v=0.0.46" defer></script>
@@ -184,7 +184,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <script src="modules/message-actions.js?v=0.0.38" defer></script>
   <script src="modules/nai-imagen.js?v=0.0.37" defer></script>
   <script src="modules/backup-import-export.js?v=0.0.40" defer></script>
-  <script src="modules/settings-presets.js?v=0.0.98" defer></script>
+  <script src="modules/settings-presets.js?v=0.0.99" defer></script>
   <script src="modules/chat-settings-presets.js?v=0.0.37" defer></script>
   <!-- 🔴 2026-11-27 新增: 角色设置页「AI 后台活动」面板 UI -->
   <script src="modules/bg-activity-panel.js?v=0.1.0" defer></script>
@@ -216,8 +216,12 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- 2026-10-01 TTS 音色选择: 按 speechText 自动选中文/日语/英文 voice_id (resolveVoiceId) -->
   <script src="src/lib/tts/index.js?v=0.0.41" defer></script>
   <script src="src/lib/tts/settings-ui.js?v=0.0.40" defer></script>
+  <!-- 2026-12-05 宠物指令容错层: 模型常把 pet_action 写成 Python 元组塞进台词里
+       → 既不执行又把指令露在气泡上。这个模块负责把各种写法都认出来并把原文剥干净。
+       必须排在 tts-expression.js 之前 —— 后者的 normalizePlainTextContent 要调它的 strip() 兜底。 -->
+  <script src="modules/pet-action-directive.js?v=0.0.1" defer></script>
   <!-- 2026-09-30 TTS 表达层: [[语音:emotion]] 解析 + MiniMax 2.8-HD interjection 白名单 -->
-  <script src="modules/tts-expression.js?v=0.0.4" defer></script>
+  <script src="modules/tts-expression.js?v=0.0.5" defer></script>
   <!-- 2026-10-09 双耳空间音频: HRIR 数据层必须在播放层之前加载(播放层要读它的 POSITIONS) -->
   <script src="src/lib/tts/binaural/hrir-data.js?v=0.0.1" defer></script>
   <!-- 2026-10-10 动态声相轨迹: 纯计算层(出声时间线检测 / 方位路径 / 关键帧编排) -->
@@ -400,7 +404,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
                         modules/reading-room.js 0.1.8 → 0.1.9。
        新增回归: tests/companion-api-preset.test.cjs。
        ⚠️ index.html 自己不带 ?v=，SW 对它是 cache-first → 必须 bump CACHE_VERSION。 -->
-  <script src="modules/pet-nest.js?v=0.0.40" defer></script>
+  <script src="modules/pet-nest.js?v=0.0.41" defer></script>
   <!-- 宠物屋的生图模块 (可选, 没有生图通道时宠物照样长大, 只是不换模样)
        必须在 pet-nest.js 之后 —— 它要拿 PetNest.getDb() 往同一个库存资产。 -->
   <script src="modules/pet-image.js?v=0.0.9" defer></script>

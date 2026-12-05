@@ -2290,7 +2290,22 @@
   async function buildPromptContext() {
     const d = await openDb();
     const pets = await d.pets.orderBy('createdAt').toArray();
-    if (!pets.length) return '';
+    if (!pets.length) {
+      // 2026-12-05: 原来无宠物时返回【空串】, 提示词里【当前小窝状态】整段消失。
+      //   AI 就完全不知道"家里没有宠物"这件事 → 它会拿聊天里的人当宠物,
+      //   发出 pet_action 指令 (实测截图: 群聊里 AI 写 pet='张玄楼（安安）',
+      //   那是群里的人, 不是宠物) → 指令外露在气泡上 + 根本找不到这只宠物。
+      //   现在明确告诉 AI"小窝是空的" → 它就知道该管住自己。
+      //   ⚠️ 缓存会跟着刷新: 领养走 doAdopt → refreshAll → renderAll → refreshCachedContext,
+      //      所以领了宠物之后这段会自动换成真正的宠物列表。
+      return [
+        '',
+        '# 当前小窝状态',
+        '你们的小窝现在是空的 —— 一只宠物都没有。',
+        '- 家里没有宠物, 所以【不要】发 pet_action 指令。',
+        '- 想聊点跟宠物有关的事当然可以 (比如以后想养什么), 但别假装已经在照顾谁。'
+      ].join('\n');
+    }
     const now = Date.now();
     const grains = await getGrains();
     const recentEvents = await d.events.orderBy('createdAt').reverse().limit(4).toArray();
@@ -2343,6 +2358,9 @@
     lines.push('');
     lines.push('# 照顾小窝的规则');
     lines.push('- 你可以照顾它们：用 `pet_action` 指令喂食、陪玩、摸摸（`{"type": "pet_action", "action": "feed|play|comfort", "pet": "宠物名"}`）。');
+    lines.push('  ⚠️ 这条指令必须【单独作为一个 JSON 数组元素】发出，不能把指令文字写进 content 里。');
+    lines.push('  对: `[{"type":"text","content":"我抱它起来玩会儿。"},{"type":"pet_action","action":"play","pet":"安安"}]`');
+    lines.push(`  错: [{"type":"text","content":"我抱它起来玩会儿。(pet_action, action='play', pet='安安')"}]`);
     lines.push('- **按你自己的心情和当时的聊天氛围来决定**：想喂就喂，想陪它玩就陪它玩，');
     lines.push('  也可以只是随口提一句「它好像有点饿了」。把它当成你们一起养的一个小生命，');
     lines.push('  别机械地每轮都喂——不饿的时候喂它，它不会吃，你也会白费粮食。');
@@ -2389,6 +2407,68 @@
     } catch (e) { return ''; }
   }
 
+  /**
+   * 按名字找宠物 —— 模型写的名字不一定跟库存里的完全一样。
+   *
+   * 【为什么需要】2026-12-05 实机
+   *   模型写的是 pet='张玄楼（安安）' (群聊里角色的显示名常带这种括号后缀),
+   *   而库存里的名字是 '安安' 或 '张玄楼' → 精确匹配失败 → 指令执行了却找不到宠物。
+   *
+   * 匹配顺序 (从严到松):
+   *   ① 完全相等
+   *   ② 去掉括号后缀后相等
+   *   ③ 括号里的内容当别名
+   *   ④ 一方包含另一方 (较短的一方至少 2 个字, 免得单字乱匹配)
+   *
+   * @param {Array} pets  库存里的宠物列表
+   * @param {string} wanted 模型写的名字
+   * @returns {object|null} 命中的宠物, 没有则 null
+   */
+  function matchPetByName(pets, wanted) {
+    if (!Array.isArray(pets) || !pets.length) return null;
+
+    const norm = (s) => String(s == null ? '' : s).replace(/[\s　]/g, '').trim();
+    const stripParen = (s) => String(s == null ? '' : s)
+      .replace(/[（(][^）)]*[）)]/g, '')
+      .trim();
+
+    const target = norm(wanted);
+    if (!target) return null;
+
+    // ① 完全相等
+    let hit = pets.find(p => norm(p.name) === target);
+    if (hit) return hit;
+
+    // ② 去掉括号后缀再比
+    const base = norm(stripParen(wanted));
+    if (base) {
+      hit = pets.find(p => norm(p.name) === base || norm(stripParen(p.name)) === base);
+      if (hit) return hit;
+    }
+
+    // ③ 括号里的内容当别名 ('张玄楼（安安）' → '安安')
+    const inner = wanted.match(/[（(]([^）)]+)[）)]/);
+    if (inner) {
+      const alias = norm(inner[1]);
+      if (alias) {
+        hit = pets.find(p => norm(p.name) === alias || norm(stripParen(p.name)) === alias);
+        if (hit) return hit;
+      }
+    }
+
+    // ④ 包含 —— 短的至少 2 个字, 免得单字乱匹配
+    hit = pets.find(p => {
+      const pn = norm(p.name);
+      if (!pn) return false;
+      const shortLen = Math.min(pn.length, target.length);
+      if (shortLen < 2) return false;
+      return pn.indexOf(target) >= 0 || target.indexOf(pn) >= 0;
+    });
+    if (hit) return hit;
+
+    return null;
+  }
+
   /** AI 的 pet_action → 真正执行照顾，并把收据回灌给 AI */
   async function handlePetAction(msgData, chat) {
     const action = String(msgData.action || '').toLowerCase();
@@ -2399,7 +2479,7 @@
     let target = null;
     const wanted = String(msgData.pet || msgData.pet_name || '').trim();
     if (wanted) {
-      target = pets.find(p => p.name === wanted) || null;
+      target = matchPetByName(pets, wanted);
     }
     if (!target && pets.length === 1) target = pets[0];
     if (!target) {

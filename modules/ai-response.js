@@ -1568,7 +1568,89 @@ ${interjectionList}
     });
   }
 
-  function parseAiResponse(content) {
+  /**
+   * 把 AI 文本里【内嵌的宠物指令】提出来, 变成真正的 pet_action 消息。
+   *
+   * 【为什么需要】2026-12-05 用户实机截图
+   *   AI 把照顾宠物写成了:
+   *     行啊, 既然安安点名要我抱, 那我就勉为其难把它抱起来。
+   *     (pet_action, action='play', pet='张玄楼（安安）')
+   *   提示词要求的是 JSON 对象, 模型却写成了 Python 元组塞进 text 的 content。
+   *   → 这条消息被当成普通文本: 既不执行 (没人调 handlePetAction), 又把指令露给用户。
+   *
+   * 【怎么修】
+   *   ① 解析层 (这里): 把内嵌的指令提成独立的 {type:'pet_action'} 消息 → 正常执行。
+   *      同时把原文里的指令片段剥掉 → 气泡干净。
+   *   ② 落库层 (tts-expression.js 的 normalizePlainTextContent): 兜底剥残留,
+   *      保证任何没被认出来的形态也不会露给用户。
+   *
+   * ⚠️ 顺序: 文本在前、动作在后 —— 模型通常是"先说话再动手",
+   *    动作在文本之后落库, 执行时机也自然靠后。
+   *
+   * @param {Array} messages parseAiResponseRaw() 的返回值
+   * @returns {Array} 补上 pet_action 消息、并剥干净文本后的新数组
+   */
+  function applyEmbeddedPetActions(messages) {
+    if (!Array.isArray(messages) || messages.length === 0) return messages;
+
+    const directive = (typeof window !== 'undefined') ? window.PetActionDirective : null;
+    if (!directive || typeof directive.extract !== 'function') {
+      // pet-action-directive.js 没加载上 → 至少别把指令露给用户
+      // (兜底只剥不执行: 宁可少做一次照顾, 也别让用户看见一串乱码)
+      const fallback = (typeof window !== 'undefined') ? window.stripPetActionFallback : null;
+      if (typeof fallback !== 'function') return messages;
+      return messages.map(m => {
+        if (m && typeof m === 'object'
+          && (m.type === 'text' || m.type === 'voice_message')
+          && typeof m.content === 'string'
+          && m.content.toLowerCase().indexOf('pet_action') >= 0) {
+          const cleaned = fallback(m.content);
+          return cleaned === m.content ? m : Object.assign({}, m, { content: cleaned });
+        }
+        return m;
+      });
+    }
+
+    const out = [];
+    for (const msg of messages) {
+      if (!msg || typeof msg !== 'object') { out.push(msg); continue; }
+
+      // 只处理带台词的两种类型; sticker 的 content 是 URL, 别的类型不碰
+      const isTextual = (msg.type === 'text' || msg.type === 'voice_message');
+      const content = (typeof msg.content === 'string') ? msg.content : '';
+      if (!isTextual || !content || content.toLowerCase().indexOf('pet_action') < 0) {
+        out.push(msg);
+        continue;
+      }
+
+      let result;
+      try {
+        result = directive.extract(content);
+      } catch (e) {
+        console.warn('[宠物指令] 解析失败, 原样保留:', e);
+        out.push(msg);
+        continue;
+      }
+
+      const cleaned = (result && typeof result.text === 'string') ? result.text : content;
+      // 内容被剥空 (整条消息只有一条指令) → 照样推出去,
+      // 落库层的 normalizePlainTextContent 会把空内容这条跳过, 不会生成空气泡。
+      out.push(cleaned === content ? msg : Object.assign({}, msg, { content: cleaned }));
+
+      const actions = (result && result.actions) || [];
+      for (const a of actions) {
+        out.push({
+          type: 'pet_action',
+          action: a.action,
+          pet: a.pet,
+          name: msg.name || undefined
+        });
+      }
+    }
+    return out;
+  }
+
+  function parseAiResponseRaw(content) {
     if (!content) return [{
       type: 'text',
       content: '(AI返回了空内容)'
@@ -1649,6 +1731,20 @@ ${interjectionList}
       type: 'text',
       content: content
     }];
+  }
+
+  /**
+   * AI 回复 → 结构化消息数组 (对外唯一入口)。
+   *
+   * 2026-12-05: 原 parseAiResponse 改名 parseAiResponseRaw, 这里加一层包装。
+   *   包装做一件事: 把文本里内嵌的 pet_action 指令提成独立消息 (见 applyEmbeddedPetActions)。
+   *
+   * ⚠️ 本函数是顶层声明 → 全局作用域 → init-features / cphone / message-actions /
+   *    video-voice-call / ai-group / proactive-wake 等模块调的都是这个包装版,
+   *    所以【一处改, 全部受益】, 不用逐个文件去改。
+   */
+  function parseAiResponse(content) {
+    return applyEmbeddedPetActions(parseAiResponseRaw(content));
   }
 
   function isOfficialMinimaxProviderInfo(providerInfo = {}) {
@@ -4753,7 +4849,9 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
             'kinshipContext': kinshipContext,
             'coupleSpaceContext': coupleSpaceContext,
             // 宠物屋 (2026-10-23): 让 AI 知道你们一起养了宠物, 以及能怎么照顾它。
-            // 没有宠物时这里是空串, 提示词里那一整段自然消失。
+            // 2026-12-05: 小窝【空着】时这里不再是空串 —— 而是一段"家里没有宠物"的说明。
+            //   原来空串 → 提示词里【当前小窝状态】整段消失 → AI 不知道没宠物,
+            //   就会把聊天里的人当成宠物, 乱发 pet_action 指令 (实测截图就是这种)。
             'petNestContext': (window.PetNest && typeof window.PetNest.getCachedContext === 'function')
               ? window.PetNest.getCachedContext()
               : '',

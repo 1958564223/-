@@ -2384,7 +2384,67 @@
 //     style-selfcheck.js 0.0.3→0.0.4。
 //   ⚠️ CACHE_VERSION 必须 bump: 主 index.html 自己不带 ?v=, SW 对它是 cache-first ——
 //     不 bump 就一直发旧 index.html, 宿主那个新 ?v= 根本到不了手机。
-const CACHE_VERSION = 'v0.2.159.0';
+// ── v0.2.160.0 ─────────────────────────────────────────────────
+//   【本轮】修「宠物指令外露 + 宠物没被真的照顾」（2026-12-05 用户实机截图）
+//
+//   现象: AI 说的是
+//     行啊, 既然安安点名要我抱, 那我就勉为其难把它抱起来。
+//     (pet_action, action='play', pet='张玄楼（安安）')
+//   —— 指令原样露在气泡上, 宠物也没被真的陪玩。
+//
+//   根因（两个叠加）:
+//     ① 格式: 提示词要求的是【JSON 对象】
+//          {"type": "pet_action", "action": "play", "pet": "安安"}
+//        模型把它当成了【Python 元组】塞进 text 的 content 里。
+//        parseAiResponse 只认 JSON → 这条消息被当成普通文本 →
+//          · 没人调 handlePetAction → 宠物没被照顾
+//          · 原文原样落库 → 指令外露在气泡上
+//     ② 名字: 模型写的是 pet='张玄楼（安安）'（群聊角色的显示名常带这种括号后缀）,
+//        而库存里的名字是 '安安' → 就算格式对了, 精确匹配也会失败。
+//
+//   修法（三层）:
+//     ① 解析层: 新增 modules/pet-action-directive.js（extract / strip），
+//        ai-response.js 的 parseAiResponse 加一层包装 applyEmbeddedPetActions ——
+//        把文本里内嵌的 pet_action 提成独立的 {type:'pet_action'} 消息 → 正常执行,
+//        同时把原文里的指令片段剥掉 → 气泡干净。
+//        ⚠️ parseAiResponse 是顶层声明 → 全局作用域 → init-features / cphone /
+//           message-actions / video-voice-call / ai-group / proactive-wake
+//           等模块调的都是这个包装版 → 【一处改, 全部受益】。
+//        ⚠️ 用【括号配对扫描】而不是正则: 宠物名里可能带括号
+//           (pet='张玄楼（安安）'), 正则遇到这个括号就断了;
+//           扫描器认得全角/半角括号, 并且跳过引号里的内容。
+//     ② 落库层: tts-expression.js 的 normalizePlainTextContent 顺带调 strip() 兜底 ——
+//        任何没被认出来的形态也不会露给用户。5 个落库点自动生效, 零重复改动。
+//        剥在【落库前】而不是显示层 → 下一轮进 messages 的历史也是干净的,
+//        模型不会看到"自己上一轮写过 (pet_action, ...)"而继续学。
+//     ③ 提示词层: settings-presets.js + pet-nest.js 的 pet_action 说明补上
+//        "必须【单独作为一个 JSON 数组元素】" + 对/错正例。
+//        —— 不写纯否定式禁令 (否定式禁令会激活被禁模式), 给正例。
+//
+//   另修: pet-nest.js 的 handlePetAction 找宠物改成【模糊匹配】
+//     ① 完全相等 ② 去掉括号后缀后相等 ③ 括号里的内容当别名
+//     ④ 一方包含另一方 (较短的一方至少 2 个字)
+//     → '张玄楼（安安）' 能找到 '安安'。
+//
+//   另修②（这才是"AI 为什么把群里的人当宠物"的根因）:
+//     pet-nest.js 的 buildPromptContext —— 小窝【空着】时原来返回空串,
+//     提示词里【当前小窝状态】整段消失 → AI 根本不知道家里有没有宠物,
+//     于是把聊天里的人当宠物, 乱发 pet_action (实测截图: pet='张玄楼（安安）',
+//     那是群里的人)。现在小窝空着时明确告诉 AI "家里没有宠物, 不要发 pet_action"。
+//     ⚠️ 缓存会跟着刷新: 领养走 doAdpet → refreshAll → renderAll → refreshCachedContext,
+//        所以领了宠物之后这段会自动换成真正的宠物列表。
+//
+//   另修③: tts-expression.js 加了 stripPetActionFallback —— pet-action-directive.js
+//     万一没加载上, 至少别让指令外露 (兜底只剥不执行: 宁可少做一次照顾, 也别露乱码)。
+//     ai-response.js 的 applyEmbeddedPetActions 同样有这条兜底。
+//
+//   新增回归: tests/pet-action-directive.test.cjs
+//   index.html 的 ?v=：新增 pet-action-directive.js 0.0.1、
+//     tts-expression.js 0.0.4→0.0.5、ai-response.js 0.0.74→0.0.75、
+//     pet-nest.js 0.0.40→0.0.41、settings-presets.js 0.0.98→0.0.99。
+//   ⚠️ CACHE_VERSION 必须 bump: 主 index.html 自己不带 ?v=, SW 对它是 cache-first ——
+//     不 bump 就一直发旧 index.html, 宿主那个新 ?v= 根本到不了手机。
+const CACHE_VERSION = 'v0.2.160.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
