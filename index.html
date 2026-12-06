@@ -162,7 +162,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- 🆕 2026-12-05 口头禅监测器 + 动态风格锚 (统计这个模型刚说的话, 找出它重复的词/句式)
        必须排在 ai-response.js 前面 —— ai-response.js 在运行时调 window.StyleSelfCheck -->
   <script src="modules/style-selfcheck.js?v=0.0.11" defer></script>
-  <script src="modules/style-few-shot.js?v=0.0.2" defer></script>
+  <script src="modules/style-few-shot.js?v=0.0.3" defer></script>
   <script src="modules/ai-response.js?v=0.0.76" defer></script>
   <script src="modules/ai-group.js?v=0.0.53" defer></script>
   <!-- 第五层：功能模块 -->
@@ -184,7 +184,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <script src="modules/message-actions.js?v=0.0.41" defer></script>
   <script src="modules/nai-imagen.js?v=0.0.37" defer></script>
   <script src="modules/backup-import-export.js?v=0.0.40" defer></script>
-  <script src="modules/settings-presets.js?v=0.0.101" defer></script>
+  <script src="modules/settings-presets.js?v=0.0.102" defer></script>
   <script src="modules/chat-settings-presets.js?v=0.0.37" defer></script>
   <!-- 🔴 2026-11-27 新增: 角色设置页「AI 后台活动」面板 UI -->
   <script src="modules/bg-activity-panel.js?v=0.1.0" defer></script>
@@ -5155,9 +5155,10 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
                    沈清越：靠 终于完了 -->
             <div class="settings-item-block" id="ai-style-few-shot-group">
                 <label>语气范例 (这个角色真实说过的话)</label>
-                <textarea id="ai-style-few-shot" rows="6" class="settings-textarea" placeholder="一行一句, 格式：&#10;用户：刚忙完&#10;沈清越：靠 终于完了&#10;&#10;（说话人等于角色名的算角色说的, 其他算你说的）"></textarea>
+                <textarea id="ai-style-few-shot" rows="6" class="settings-textarea" placeholder="一行一句, 格式：&#10;用户：刚忙完&#10;沈清越：靠 终于完了&#10;&#10;（说话人等于角色名的算角色说的, 其他算你说的）&#10;&#10;也可以直接把导出的聊天记录 JSON 整个粘进来"></textarea>
                 <div style="font-size: 11px; color: var(--text-secondary); margin-top: 5px; line-height: 1.5;">
                     贴几段这个角色语气最好的对话, AI 会照着这个语气说话。留空 = 不用。<br>
+                    不知道怎么整理? 把这个角色【导出聊天记录】得到的 JSON 内容整个粘进上面的框就行, 会自动挑出对话部分。<br>
                     ⚠️ 范例只用来学说话方式, 里面的事不会被当成你们共同的回忆。
                 </div>
             </div>
