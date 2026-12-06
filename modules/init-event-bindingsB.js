@@ -1736,6 +1736,108 @@ window.initEventBindingsB = function(state, db) {
       }
     });
 
+    // 「设精选」—— 把这句加进"我精选的语气"(2026-12-06 用户拍板改手动精选时加的)
+    //   用户原话: "改为在每句气泡上长按弹出来的那个多选, 复制, 引用的弹窗里
+    //              增加一个设精选, 到时候我自己看着什么写得好, 自己把那句手动加入精选"
+    //   → 每轮从池子里挑 2 条拼进 system prompt 当语气参照 (见 style-selfcheck.js)。
+    {
+      const btn = document.getElementById('mark-featured-message-btn');
+      if (btn) {
+        btn.addEventListener('click', async () => {
+          const ts = activeMessageTimestamp;
+          if (!ts) { hideMessageActions(); return; }
+          const chat = state.chats[state.activeChatId];
+          hideMessageActions();
+          if (!chat) return;
+
+          const msg = await findChatMessageByTimestamp(chat, ts);
+          if (!msg) { showCustomAlert('设精选失败', '找不到这条消息。'); return; }
+          // 只让 AI 说的话进池 —— 精选是给 AI 学语气用的
+          if (msg.role !== 'assistant' || (msg.type && msg.type !== 'text')) {
+            showCustomAlert('设精选失败', '只能精选 AI 说的话。');
+            return;
+          }
+          const text = String(msg.content || '').trim();
+          if (!text) { showCustomAlert('设精选失败', '这条消息没有文字内容。'); return; }
+
+          const SSC = window.StyleSelfCheck;
+          if (!SSC || typeof SSC.addFeaturedSample !== 'function') {
+            showCustomAlert('设精选失败', '功能还没加载好，稍后再试。');
+            return;
+          }
+          const res = SSC.addFeaturedSample(chat, text);
+          if (res && res.ok && res.added) {
+            showCustomAlert('已设精选', '这句话会进提示词当语气参照。\n（在角色设置 ->「我精选的语气」里可以删）');
+          } else if (res && res.ok && res.reason === 'already_added') {
+            showCustomAlert('已经是精选了', '这句话之前已经加过了。');
+          } else if (res && res.reason === 'full') {
+            showCustomAlert('精选满了', '最多 ' + (res.limit || 50) + ' 条，先删掉几条再加。');
+          } else {
+            showCustomAlert('设精选失败', '稍后再试。');
+          }
+        });
+      }
+    }
+
+    // 「设反例」—— 把这句标成"AI 不要学" (2026-12-06)
+    //   用户原话: "需要惩罚的句子也由我来选, 但是如何才能让模型觉得受了惩罚下次避免"
+    //   → 模型没有奖惩, 只读上下文。所以反例要连同"为什么不好"一起进提示词,
+    //     并且配一条精选里的正例 (说"改成什么", 不说"不要什么")。
+    //   → 批注【可选】: 写了模型就知道具体改什么; 不写就用客观信号自动分类。
+    {
+      const btn = document.getElementById('mark-anti-sample-btn');
+      if (btn) {
+        btn.addEventListener('click', async () => {
+          const ts = activeMessageTimestamp;
+          if (!ts) { hideMessageActions(); return; }
+          const chat = state.chats[state.activeChatId];
+          hideMessageActions();
+          if (!chat) return;
+
+          const msg = await findChatMessageByTimestamp(chat, ts);
+          if (!msg) { showCustomAlert('设反例失败', '找不到这条消息。'); return; }
+          if (msg.role !== 'assistant' || (msg.type && msg.type !== 'text')) {
+            showCustomAlert('设反例失败', '只能标 AI 说的话。');
+            return;
+          }
+          const text = String(msg.content || '').trim();
+          if (!text) { showCustomAlert('设反例失败', '这条消息没有文字内容。'); return; }
+
+          const SSC = window.StyleSelfCheck;
+          if (!SSC || typeof SSC.addAntiSample !== 'function') {
+            showCustomAlert('设反例失败', '功能还没加载好，稍后再试。');
+            return;
+          }
+
+          // 批注可选 —— 留空直接回车就跳过
+          let note = '';
+          try {
+            const input = await showCustomPrompt(
+              '设反例（可选）',
+              '写一句"这句话为什么不好"，AI 才知道具体该改成什么。\n留空直接确定也行 —— 会按"只表态/八股/太短"这类客观理由自动标。',
+              '',
+              'text'
+            );
+            if (input === null) return;      // 用户点了取消
+            note = String(input || '').trim();
+          } catch (e) {
+            note = '';                       // 弹窗出问题也别挡住主流程
+          }
+
+          const res = SSC.addAntiSample(chat, text, note);
+          if (res && res.ok && res.added) {
+            showCustomAlert('已设反例', '这句话会被标成"不要学"。\n（在角色设置 ->「我标的反例」里可以删）');
+          } else if (res && res.ok && res.reason === 'already_added') {
+            showCustomAlert('已经标过了', '这句之前就标成反例了' + (note ? '，批注已更新。' : '。'));
+          } else if (res && res.reason === 'full') {
+            showCustomAlert('反例满了', '最多 ' + (res.limit || 20) + ' 条，先删掉几条再加。');
+          } else {
+            showCustomAlert('设反例失败', '稍后再试。');
+          }
+        });
+      }
+    }
+
     // 排除消息按钮 (单条) - 已移至聊天设置批量管理
 
     // 排除消息按钮 (多选) - 已移至聊天设置批量管理

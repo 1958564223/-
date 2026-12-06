@@ -3638,7 +3638,180 @@ window.initEventBindingsA = async function(state, db) {
         // 语气范例 (few-shot) —— 跟着角色走, 空的显示空串
         const fewShotEl = document.getElementById('ai-style-few-shot');
         if (fewShotEl) fewShotEl.value = chat.settings.styleFewShot || '';
-        
+
+        // 我精选的语气 (手动挑的) —— 2026-12-06
+        //
+        // 【这个区块的来历】
+        //   原先是"自动学到的语气 (动态挖掘池)" —— AI 每说一句话就自动判定够不够格,
+        //   合格的进池子当语气参照。
+        //   2026-12-06 用户实测后拍板: "想用一种机械的办法去评判一句话说好是坏本来就难实现,
+        //   不如这样, 撤掉这个自动挖掘, 改为在每句气泡上长按弹出来的那个多选, 复制,
+        //   引用的弹窗里增加一个设精选, 到时候我自己看着什么写得好, 自己把那句手动加入精选"
+        //   → 自动挖掘已关 (style-selfcheck.js 的 AUTO_MINING_ENABLED = false)。
+        //   → 池子里的每一条都是用户亲手挑的, 所以:
+        //       · 收藏 ☆ 按钮没必要了 (全都是精选) → 只留删除 ×
+        //       · 空池时的提示文案改成"去长按气泡设精选"
+        //
+        // ⚠️ 只是展示, 【不回写】上面的 textarea:
+        //   手填的 styleFewShot 是"完整对话范例", 精选池是"单句好台词",
+        //   两个来源都会进提示词, 混在一起反而分不清哪句是哪来的。
+        //
+        // ⚠️ 用 textContent 渲染, 不拼 innerHTML —— 池子里是 AI 说的话, 不能当 HTML 解析。
+        (function renderAutoStyleSamples(targetChat) {
+          const box = document.getElementById('ai-style-auto-samples');
+          if (!box) return;
+          try {
+            const raw = targetChat && targetChat.settings ? targetChat.settings.goodSamples : null;
+            const pool = Array.isArray(raw) ? raw.slice() : [];
+            if (!pool.length) {
+              box.textContent = '还没有精选过。\n长按任意一条 AI 说的话 → 弹窗里点「设精选」，那句话就会进来。';
+              return;
+            }
+
+            // 全是手动加的 → 按加入时间倒序 (新的在前)
+            const ordered = pool.slice().sort((a, b) => ((b && b.ts) || 0) - ((a && a.ts) || 0));
+
+            box.textContent = '';
+            const head = document.createElement('div');
+            head.style.marginBottom = '6px';
+            head.style.color = 'var(--text-primary)';
+            head.style.display = 'flex';
+            head.style.alignItems = 'center';
+            head.style.gap = '8px';
+            const headText = document.createElement('span');
+            headText.style.flex = '1 1 auto';
+            headText.textContent = '共 ' + pool.length + ' 条精选（每轮挑 2 条）';
+              + '（每轮挑 2 条）';
+            head.appendChild(headText);
+            // 2026-12-06 用户诉求: "全是低质量对话啊" —— 逐条删太累, 给个一键清空。
+            if (pool.length) {
+              const clearBtn = document.createElement('button');
+              clearBtn.type = 'button';
+              clearBtn.textContent = '全部清空';
+              clearBtn.title = '把这 ' + pool.length + ' 条精选全删掉';
+              clearBtn.setAttribute('aria-label', clearBtn.title);
+              clearBtn.style.cssText = 'flex:0 0 auto;cursor:pointer;background:none;border:1px solid var(--border-color,rgba(128,128,128,.35));'
+                + 'border-radius:6px;padding:2px 8px;font-size:11px;line-height:1.6;color:var(--text-secondary);';
+              clearBtn.addEventListener('click', () => {
+                const n = pool.length;
+                if (!confirm('删掉全部 ' + n + ' 条精选？\n（删了就不会再进提示词了。）')) return;
+                const res = (window.StyleSelfCheck && typeof window.StyleSelfCheck.clearGoodPool === 'function')
+                  ? window.StyleSelfCheck.clearGoodPool(targetChat)
+                  : { ok: false, reason: 'unavailable' };
+                if (res && res.ok) renderAutoStyleSamples(targetChat);
+                else alert('清空没成功，稍后再试。');
+              });
+              head.appendChild(clearBtn);
+            }
+            box.appendChild(head);
+
+            const list = document.createElement('div');
+            ordered.forEach((p, i) => {
+              const row = document.createElement('div');
+              row.style.display = 'flex';
+              row.style.gap = '6px';
+              row.style.alignItems = 'flex-start';
+              row.style.marginBottom = '2px';
+
+              const txt = document.createElement('span');
+              const t = String((p && p.t) || '').replace(/\s+/g, ' ').trim();
+              txt.textContent = (i + 1) + '. ' + (t.length > 60 ? t.slice(0, 60) + '…' : t);
+              txt.style.flex = '1 1 auto';
+
+              // 2026-12-06 用户诉求: "不满意的我可以删除吗"
+              // ⚠️ 删掉只是从池子里拿掉 —— 所以后端同时写进黑名单
+              //    (StyleSelfCheck.removeGoodSample), 这里只管调 + 重画。
+              const del = document.createElement('button');
+              del.type = 'button';
+              del.textContent = '×';
+              del.title = '删掉这条精选';
+              del.setAttribute('aria-label', del.title);
+              del.style.cssText = 'flex:0 0 auto;cursor:pointer;background:none;border:0;padding:0 4px;'
+                + 'font-size:15px;line-height:1.3;color:var(--text-secondary);opacity:.5;';
+              del.addEventListener('click', () => {
+                const t = (p && p.t) || '';
+                const res = (window.StyleSelfCheck && typeof window.StyleSelfCheck.removeGoodSample === 'function')
+                  ? window.StyleSelfCheck.removeGoodSample(targetChat, t)
+                  : { ok: false, reason: 'unavailable' };
+                if (res && res.ok) {
+                  renderAutoStyleSamples(targetChat);      // 重画
+                } else {
+                  alert('删除没成功，稍后再试。');
+                }
+              });
+
+              row.appendChild(txt);
+              row.appendChild(del);
+              list.appendChild(row);
+            });
+            box.appendChild(list);
+          } catch (e) {
+            box.textContent = '读取失败：' + (e && e.message ? e.message : e);
+          }
+        })(chat);
+
+        // 我标的反例 (2026-12-06) —— 用户手动挑的"这句 AI 不要学"
+        //   跟精选对称: 精选 = 学这个, 反例 = 别学这个。
+        //   进提示词时反例后面会自动配一条精选里的正例 (说"改成什么")。
+        (function renderAntiSamples(targetChat) {
+          const box = document.getElementById('ai-style-anti-samples');
+          if (!box) return;
+          try {
+            const raw = targetChat && targetChat.settings ? targetChat.settings.antiSamples : null;
+            const list = Array.isArray(raw) ? raw.slice() : [];
+            if (!list.length) {
+              box.textContent = '还没有标过反例。\n长按任意一条 AI 说的话 → 弹窗里点「设反例」。';
+              return;
+            }
+            const ordered = list.slice().sort((a, b) => ((b && b.ts) || 0) - ((a && a.ts) || 0));
+
+            box.textContent = '';
+            const head = document.createElement('div');
+            head.style.marginBottom = '6px';
+            head.style.color = 'var(--text-primary)';
+            head.textContent = '共 ' + list.length + ' 条反例';
+            box.appendChild(head);
+
+            const ul = document.createElement('div');
+            ordered.forEach((a, i) => {
+              const row = document.createElement('div');
+              row.style.display = 'flex';
+              row.style.gap = '6px';
+              row.style.alignItems = 'flex-start';
+              row.style.marginBottom = '2px';
+
+              const txt = document.createElement('span');
+              const t = String((a && a.t) || '').replace(/\s+/g, ' ').trim();
+              const note = String((a && a.note) || '').trim();
+              txt.textContent = (i + 1) + '. ' + (t.length > 46 ? t.slice(0, 46) + '…' : t)
+                + (note ? '  ← ' + note : '');
+              txt.style.flex = '1 1 auto';
+
+              const del = document.createElement('button');
+              del.type = 'button';
+              del.textContent = '×';
+              del.title = '删掉这条反例';
+              del.setAttribute('aria-label', del.title);
+              del.style.cssText = 'flex:0 0 auto;cursor:pointer;background:none;border:0;padding:0 4px;'
+                + 'font-size:15px;line-height:1.3;color:var(--text-secondary);opacity:.5;';
+              del.addEventListener('click', () => {
+                const res = (window.StyleSelfCheck && typeof window.StyleSelfCheck.removeAntiSample === 'function')
+                  ? window.StyleSelfCheck.removeAntiSample(targetChat, (a && a.t) || '')
+                  : { ok: false, reason: 'unavailable' };
+                if (res && res.ok) renderAntiSamples(targetChat);
+                else alert('删除没成功，稍后再试。');
+              });
+
+              row.appendChild(txt);
+              row.appendChild(del);
+              ul.appendChild(row);
+            });
+            box.appendChild(ul);
+          } catch (e) {
+            box.textContent = '读取失败：' + (e && e.message ? e.message : e);
+          }
+        })(chat);
+
         // 动态年龄设置回显
         document.getElementById('ai-dynamic-age-toggle').checked = chat.settings.enableDynamicAge || false;
         document.getElementById('ai-birthday-input-group').style.display = chat.settings.enableDynamicAge ? 'block' : 'none';

@@ -61,6 +61,380 @@
   const GOOD_POOL_MAX = 40;        // 池子最多留几条 (回扫会一次灌进几十条, 给轮换留足空间)
   const GOOD_SAMPLE_TAKE = 2;      // 每轮取几条当语气参照
   const GOOD_SAMPLE_RECENT_SKIP = 4;// 最近用过的这几条短期内不再用
+  const GOOD_PIN_MAX = 20;         // 手动收藏最多几条 (防无限收藏把库撑大)
+
+  /**
+   * 【自动挖掘 —— 2026-12-06 用户拍板关掉】
+   *
+   *   用户原话: "想用一种机械的办法去评判一句话说好是坏本来就难实现,
+   *              不如这样, 撤掉这个自动挖掘, 改为在每句气泡上长按弹出来的
+   *              那个多选, 复制, 引用的弹窗里增加一个设精选,
+   *              到时候我自己看着什么写得好, 自己把那句手动加入精选"
+   *
+   *   → 自动挖掘关了之后, 池子里的每一条都是【用户亲手挑的】。
+   *   → 判据代码 (judgeSample 等) 全部保留, 只是不执行 ——
+   *     以后想开回来, 把这个开关翻成 true 就行, 不用重写。
+   *
+   * ⚠️ 注意: recordAiText 的【词频统计】不能关 —— 口头禅监测全靠它。
+   *   关的只是"自动把 AI 说的话塞进好样本池"这一步。
+   */
+  const AUTO_MINING_ENABLED = false;
+
+  const GOOD_FEATURED_MAX = 50;    // 手动精选最多几条 (用户自己挑, 给足空间)
+
+  // ---- 反例池 (用户手动标的"这句不要学") ----
+  // 2026-12-06 用户原话: "需要惩罚的句子也由我来选"
+  const ANTI_MAX = 20;             // 反例最多几条 (多了污染上下文, 而且反例比正例危险)
+
+  /** 取这个会话的反例池 */
+  function getAntiSamples(chat) {
+    if (!chat || !chat.settings) return [];
+    const a = chat.settings.antiSamples;
+    return Array.isArray(a) ? a : [];
+  }
+
+  /**
+   * 【手动标反例】(2026-12-06)
+   *
+   *   用户原话: "需要惩罚的句子也由我来选, 但是如何才能让模型觉得受了惩罚下次避免"
+   *   → 回答: 模型没有奖惩, 它只是把上下文当指令读。
+   *     "惩罚"只有一种实现 —— 把不该学的东西, 连同"为什么不对/该变成什么"写进提示词。
+   *     所以这里存的是 { 原句, 你的批注 }, 拼提示词时成对呈现 (反例 + 精选里的正例)。
+   *
+   * @param {object} chat
+   * @param {string} text  要标的那句原话
+   * @param {string} [note] 你的批注 (为什么不好) —— 可留空, 留空时用客观信号自动分类
+   */
+  function addAntiSample(chat, text, note) {
+    try {
+      if (!chat || !chat.settings) return { ok: false, reason: 'no_chat' };
+      const t = cleanForStats(text);
+      if (!t || t.length < 2) return { ok: false, reason: 'too_short' };
+      const list = getAntiSamples(chat);
+      const n = String(note == null ? '' : note).trim();
+
+      const exist = list.find((a) => a && a.t === t);
+      if (exist) {
+        // 已经标过了 —— 顺手把批注补上
+        if (n) exist.note = n;
+        chat.settings.antiSamples = list;
+        persistChatMeta(chat);
+        return { ok: true, added: false, updated: !!n, remaining: list.length };
+      }
+      if (list.length >= ANTI_MAX) return { ok: false, reason: 'full', limit: ANTI_MAX };
+
+      list.push({ t, note: n, ts: Date.now() });
+      chat.settings.antiSamples = list;
+      persistChatMeta(chat);
+      return { ok: true, added: true, remaining: list.length };
+    } catch (e) {
+      console.warn('[风格自检] 加反例失败:', e);
+      return { ok: false, reason: 'error' };
+    }
+  }
+
+  /** 删掉一条反例 */
+  function removeAntiSample(chat, text) {
+    try {
+      if (!chat || !chat.settings) return { ok: false, reason: 'no_chat' };
+      const target = String(text == null ? '' : text);
+      if (!target) return { ok: false, reason: 'no_text' };
+      const list = getAntiSamples(chat);
+      const idx = list.findIndex((a) => a && a.t === target);
+      if (idx < 0) return { ok: false, reason: 'not_found' };
+      list.splice(idx, 1);
+      chat.settings.antiSamples = list;
+      persistChatMeta(chat);
+      return { ok: true, remaining: list.length };
+    } catch (e) {
+      console.warn('[风格自检] 删反例失败:', e);
+      return { ok: false, reason: 'error' };
+    }
+  }
+
+  /**
+   * 没有批注时, 用【客观信号】给个理由。
+   * ⚠️ 刻意不给抽象评价 ("不像你平时说话") —— 模型执行不了, 只报具体词。
+   */
+  function autoAntiReason(t) {
+    if (FILLER_TURNS.some((w) => t.includes(w))) return '只表态，不给东西';
+    const curse = hasCursePattern(t);
+    if (curse) return '说了诅咒话';
+    const stale = STALE_WORDS.filter((w) => t.includes(w));
+    if (stale.length) return '八股：「' + stale[0] + '」';
+    if (t.length < 8) return '太短，没内容';
+    return '';   // 说不出具体理由就不说 —— 反正下面会配一条正例做对照
+  }
+
+  /**
+   * 生成「这几句不要学」块。
+   *
+   * 【为什么这么写】(2026-12-06)
+   *   ① 反例必须【明确标注是反例】—— 直接把坏句子贴进提示词, 模型可能当成"要学的范例"
+   *      (v0.2.157 的范例复读就是这么来的: 固定文本原样挂在末尾 → 模型当成"该说的内容")。
+   *   ② 必须【配一条正例】—— 只说"不要什么"模型执行不了, 要说"改成什么"。
+   *   ③ 反例放【精选块后面】—— 正反相邻, 对比最清楚。
+   */
+  function buildAntiSampleBlock(chat) {
+    try {
+      if (!chat || !chat.settings) return '';
+      const list = getAntiSamples(chat);
+      if (!list.length) return '';
+
+      const lines = [];
+      for (const a of list) {
+        const t = String((a && a.t) || '').trim();
+        if (!t) continue;
+        const note = String((a && a.note) || '').trim() || autoAntiReason(t);
+        lines.push('· 「' + t + '」' + (note ? '← ' + note : ''));
+      }
+      if (!lines.length) return '';
+
+      const parts = [];
+      parts.push('【这几句不要学】');
+      parts.push(lines.join('\n'));
+
+      // 配一条精选里的正例 (具体证据 —— 说"改成什么", 不说"不要什么")
+      // ⚠️ 这里【不调 pickGoodSamples】—— 它会推进轮换游标, 那是精选块自己的事。
+      const pool = Array.isArray(chat.settings.goodSamples) ? chat.settings.goodSamples : [];
+      const antiTexts = new Set(list.map((a) => a && a.t));
+      const good = pool.find((p) => p && p.t && !antiTexts.has(p.t));
+      if (good) {
+        parts.push('改成这样：');
+        parts.push('· 「' + good.t + '」');
+      }
+
+      return parts.join('\n');
+    } catch (e) {
+      console.warn('[风格自检] 反例块生成失败:', e);
+      return '';
+    }
+  }
+
+  /**
+   * 裁剪好样本池 —— 收藏的永远留着, 只从【没收藏的】里从旧到新挤。
+   *
+   * 【为什么要有这个】(2026-12-06 用户要求)
+   *   用户原话: "不如设置一个收藏, 看到喜欢的不愿意被挤掉的, 手动收藏固定,
+   *             没收藏的正常挤掉"
+   *
+   *   原来的规则是 `while (pool.length > GOOD_POOL_MAX) pool.shift()` ——
+   *   纯先进先出, 不管好坏。结果: 早期挖到的特别好的句子, 聊久了会被后来的挤出去。
+   *
+   *   现在:
+   *     · 打了 pin 的样本【不占】GOOD_POOL_MAX 的名额, 永远保留
+   *     · 没打 pin 的仍然按"满了挤最旧的"滚动
+   *     · 所以 GOOD_POOL_MAX 现在的准确含义是【非收藏条数的上限】
+   *
+   * ⚠️ 池子必须保持 旧 → 新 的顺序 (轮换是按时间分段跨段取的, 排乱了场景分布就散)。
+   *   这个函数只做删除, 不重排。
+   *
+   * @param {Array} pool
+   * @returns {Array} 裁剪后的池子 (引用可能变化, 调用方要写回 chat.settings.goodSamples)
+   */
+  function trimGoodPool(pool) {
+    if (!Array.isArray(pool) || !pool.length) return [];
+
+    let unpinned = 0;
+    for (const p of pool) {
+      if (!(p && p.pin)) unpinned++;
+    }
+    if (unpinned <= GOOD_POOL_MAX) return pool;
+
+    let budget = unpinned - GOOD_POOL_MAX;   // 要挤掉几条
+    const out = [];
+    for (const p of pool) {                  // 池子是 旧 → 新: 从最旧的开始挤
+      if (budget > 0 && !(p && p.pin)) { budget--; continue; }
+      out.push(p);
+    }
+    return out;
+  }
+
+  /**
+   * 收藏 / 取消收藏某一条好样本 (2026-12-06)。
+   *
+   * 【为什么放在这个模块里, 不放界面里】
+   *   改完要立刻落库 (chat.settings.goodSamples 写进 IndexedDB), 否则刷新就回到原样。
+   *   落库走的就是本模块 seedFromHistory 用的同一条路 (messageStore.persistChatMeta),
+   *   界面那边只管"调一下 + 重画"。
+   *
+   * @param {object} chat
+   * @param {string} text  要切换的那条的 t
+   * @returns {{ok:boolean, pinned?:boolean, reason?:string}}
+   */
+  function toggleGoodSamplePin(chat, text) {
+    try {
+      if (!chat || !chat.settings) return { ok: false, reason: 'no_chat' };
+      const target = String(text == null ? '' : text);
+      if (!target) return { ok: false, reason: 'no_text' };
+      const pool = Array.isArray(chat.settings.goodSamples) ? chat.settings.goodSamples : [];
+      const item = pool.find((p) => p && p.t === target);
+      if (!item) return { ok: false, reason: 'not_found' };
+
+      if (item.pin) {
+        // 取消收藏
+        delete item.pin;
+        item.ts = Number(item.ts) || Date.now();
+        // 刚被取消收藏的可能已经超员了 → 立刻按规则裁一次
+        chat.settings.goodSamples = trimGoodPool(pool);
+      } else {
+        // 收藏 —— 先看收藏名额
+        const pinnedCount = pool.filter((p) => p && p.pin).length;
+        if (pinnedCount >= GOOD_PIN_MAX) {
+          return { ok: false, reason: 'pin_full', limit: GOOD_PIN_MAX };
+        }
+        item.pin = true;
+        chat.settings.goodSamples = pool;   // 加收藏不会超员, 不用裁
+      }
+
+      // 落库 (失败不影响本次会话, 但要让界面知道)
+      persistChatMeta(chat);
+
+      return { ok: true, pinned: !!item.pin };
+    } catch (e) {
+      return { ok: false, reason: e && e.message ? e.message : String(e) };
+    }
+  }
+
+  /**
+   * 落库 chat.settings (改完立刻写进 IndexedDB, 否则刷新就回到原样)。
+   */
+  function persistChatMeta(chat) {
+    try {
+      if (window.messageStore && typeof window.messageStore.persistChatMeta === 'function') {
+        Promise.resolve(window.messageStore.persistChatMeta(chat)).catch(() => {});
+      }
+    } catch (e) { /* noop */ }
+  }
+
+  // ---- 删除 / 黑名单 ----
+  // 2026-12-06 用户诉求: "不满意的我可以删除吗"
+
+  const GOOD_BANNED_MAX = 500;   // 黑名单上限 (防无限膨胀, 超了丢最旧的)
+
+  /** 取这个会话的黑名单 (被用户删掉、不许再挖回来的句子) */
+  function getBanned(chat) {
+    if (!chat || !chat.settings) return [];
+    const b = chat.settings.goodSampleBanned;
+    return Array.isArray(b) ? b : [];
+  }
+
+  /** 这句话是不是被用户删过 (删过的永远不许再进池) */
+  function isBanned(chat, text) {
+    const t = String(text == null ? '' : text);
+    if (!t) return false;
+    return getBanned(chat).indexOf(t) >= 0;
+  }
+
+  /**
+   * 【手动加入精选】(2026-12-06 用户拍板)
+   *
+   *   用户原话: "改为在每句气泡上长按弹出来的那个多选, 复制, 引用的弹窗里
+   *              增加一个设精选, 到时候我自己看着什么写得好, 自己把那句手动加入精选"
+   *
+   *   → 精选 = 用户亲手挑的"这句写得好, 让 AI 学这个语气"。
+   *   → 全部 pin=true: 精选永远不会被挤掉 (trimGoodPool 只挤没 pin 的)。
+   *   → 自动挖掘已关 (AUTO_MINING_ENABLED=false), 所以池子里不会有"混进来的"。
+   *
+   * @param {object} chat
+   * @param {string} text  要精选的那句话
+   * @returns {{ok:boolean, added?:boolean, remaining?:number, reason?:string, limit?:number}}
+   */
+  function addFeaturedSample(chat, text) {
+    try {
+      if (!chat || !chat.settings) return { ok: false, reason: 'no_chat' };
+      // 用跟挖掘时同一套清洗 (去 emoji / 去 (chuckle) 动作标记), 两边一致
+      const t = cleanForStats(text);
+      if (!t || t.length < 2) return { ok: false, reason: 'too_short' };
+
+      const pool = Array.isArray(chat.settings.goodSamples) ? chat.settings.goodSamples : [];
+      if (pool.some((p) => p && p.t === t)) {
+        return { ok: true, added: false, reason: 'already_added', remaining: pool.length };
+      }
+      const pinnedCount = pool.filter((p) => p && p.pin).length;
+      if (pinnedCount >= GOOD_FEATURED_MAX) {
+        return { ok: false, reason: 'full', limit: GOOD_FEATURED_MAX };
+      }
+
+      pool.push({ t, ts: Date.now(), pin: true });
+      chat.settings.goodSamples = pool;
+
+      persistChatMeta(chat);
+      return { ok: true, added: true, remaining: pool.length };
+    } catch (e) {
+      console.warn('[风格自检] 加入精选失败:', e);
+      return { ok: false, reason: 'error' };
+    }
+  }
+
+  /**
+   * 【删掉一条精选】(2026-12-06 用户诉求: "不满意的我可以删除吗")
+   *
+   * 【为什么配黑名单】
+   *   自动挖掘已经关了, 理论上不会再自动挖回来。
+   *   但黑名单保留着 —— 万一以后把 AUTO_MINING_ENABLED 翻回 true, 删掉的不会被挖回来。
+   *
+   * @param {object} chat
+   * @param {string} text  要删的那条的 t
+   * @returns {{ok:boolean, remaining?:number, reason?:string}}
+   */
+  function removeGoodSample(chat, text) {
+    try {
+      if (!chat || !chat.settings) return { ok: false, reason: 'no_chat' };
+      const target = String(text == null ? '' : text);
+      if (!target) return { ok: false, reason: 'no_text' };
+      const pool = Array.isArray(chat.settings.goodSamples) ? chat.settings.goodSamples : [];
+      const idx = pool.findIndex((p) => p && p.t === target);
+      if (idx < 0) return { ok: false, reason: 'not_found' };
+
+      pool.splice(idx, 1);
+      chat.settings.goodSamples = pool;
+
+      // 进黑名单 —— 以后不许再挖回来
+      const banned = getBanned(chat);
+      if (banned.indexOf(target) < 0) {
+        banned.push(target);
+        while (banned.length > GOOD_BANNED_MAX) banned.shift();
+      }
+      chat.settings.goodSampleBanned = banned;
+
+      persistChatMeta(chat);
+      return { ok: true, remaining: pool.length };
+    } catch (e) {
+      console.warn('[风格自检] 删除失败:', e);
+      return { ok: false, reason: 'error' };
+    }
+  }
+
+  /**
+   * 【全部清空精选】(用户原话: "全是低质量对话啊")
+   *   自动挖掘已关 -> 池子里全是用户自己选的, 所以【全清】(不再分收藏/未收藏)。
+   *   清掉的都进黑名单 —— 万一以后把 AUTO_MINING_ENABLED 翻回 true, 它们不会被挖回来。
+   */
+  function clearGoodPool(chat) {
+    try {
+      if (!chat || !chat.settings) return { ok: false, reason: 'no_chat' };
+      const pool = Array.isArray(chat.settings.goodSamples) ? chat.settings.goodSamples : [];
+      if (!pool.length) return { ok: true, remaining: 0, cleared: 0 };
+
+      const banned = getBanned(chat);
+      for (const p of pool) {
+        const t = String((p && p.t) || '');
+        if (t && banned.indexOf(t) < 0) banned.push(t);
+      }
+      while (banned.length > GOOD_BANNED_MAX) banned.shift();
+
+      chat.settings.goodSamples = [];
+      chat.settings.goodSampleBanned = banned;
+
+      persistChatMeta(chat);
+      return { ok: true, remaining: 0, cleared: pool.length };
+    } catch (e) {
+      console.warn('[风格自检] 清空失败:', e);
+      return { ok: false, reason: 'error' };
+    }
+  }
+
   const GOOD_LEN_MIN = 8;
   const GOOD_LEN_MAX = 80;
 
@@ -119,6 +493,46 @@
     '多穿', '别空', '受凉', '注意身体', '别熬', '多喝', '盖好', '别着凉',
     '少喝', '别吃', '别光', '身体要紧', '别累', '多休息', '按时吃饭'
   ];
+
+  /**
+   * 【乌鸦嘴 · 诅咒句式】(2026-12-06 用户给的定义)
+   *
+   *   用户原话: "乌鸦嘴的定义是吃饭别噎着, 走路别摔着,
+   *              但凡说做个啥, 正常话说完。。。加个别字, 后面必是诅咒"
+   *
+   *   → 句式 = [做什么事] + [否定词] + [负面结果]
+   *     吃饭 + 别 + 噎着 / 走路 + 别 + 摔着 / 写代码 + 别 + 写崩了
+   *
+   *   ⚠️ 【不能光看有没有"别"】—— 用户自己认可的好句里就有:
+   *     "快说, 别在这儿卖关子。"              ← 有"别", 但不是诅咒
+   *     "闭上眼睛好好睡, 不准再乱动了, 听话。"  ← 祈使, 但不是诅咒
+   *   → 必须【否定词后面跟着负面结果】才算乌鸦嘴。
+   *   → 用【相邻】判定(否定词后 6 字内), 不是全文包含 —— 否则"别在这儿卖关子"会被误杀。
+   */
+  const CURSE_TRIGGERS = ['别', '小心', '当心', '留神', '千万'];
+  const CURSE_RESULTS = [
+    '噎', '摔', '崩', '撞', '糊', '死', '伤', '疼', '病', '炸', '呛', '挂', '栽',
+    '碎', '裂', '丢', '坏', '出事', '遭殃', '遭罪', '翻车', '搞砸', '完蛋', '漏', '霉'
+  ];
+
+  /**
+   * 【敷衍 / 甩锅表态】(2026-12-06 用户截图打样)
+   *   用户嫌的: "行行行, 这话是我没接住。" / "行, 工具给你了, 抹去吧。"
+   *   这类句子只是【表态】, 不给任何东西 —— 当范例等于教模型敷衍。
+   *   ⚠️ 刻意【不收】'算了' / '我给你' / '没意思' ——
+   *     "我算了一下" 是真内容, "我给你留个位子" 恰恰是用户认可的好句。
+   *   ✅ 已用用户认可的 8 句好样本回归验证: 本表【零误杀】。
+   */
+  const FILLER_TURNS = [
+    '行行行', '行行', '好吧好吧', '行吧', '得了', '算了吧', '随你', '随便你',
+    '你爱', '爱咋', '无所谓', '给你了', '拿去吧', '自己看着办', '不稀罕', '不聊了'
+  ];
+
+  // ⚠️ 【认错 / 服软不作为淘汰理由】(2026-12-06 用户当面纠正)
+  //   我原本加了 CONCEDE_WORDS ('那我认' / '我认了' / '没接住' ...) 想拦"认错"。
+  //   用户原话: "不是不能认错服软, 但说话要活人气啊"
+  //   → 认错本身【不是】毛病, 毛病是"没活气"。拿认错当判据是抓错了重点。
+  //   → 这张表整个删掉, 不再拦。
 
   // ==================== 内存存储 (统计用, 不落盘) ====================
   // chatId -> { texts: string[] }  (环形窗口, 只留最近 WINDOW_SIZE 条)
@@ -301,8 +715,40 @@
   // ==================== 好样本判定 ====================
 
   /**
+   * 判断一句 AI 的话是不是【乌鸦嘴诅咒句式】。
+   *
+   * 判据: 否定词后面 6 字内出现负面结果词。
+   *   "吃饭别噎着"        → 别 + 噎     ✓ 命中
+   *   "别又抹成一片糊"     → 别 + 糊     ✓ 命中
+   *   "别在这儿卖关子"     → 别 + (无)   ✗ 不命中 (这是好句)
+   *   "不准再乱动了, 听话"  → 准不在触发词里 ✗ 不命中 (这是好句)
+   *
+   * @returns {string} 命中的片段(便于排查), 没命中返回 ''
+   */
+  function hasCursePattern(t) {
+    const s = String(t || '');
+    for (const trig of CURSE_TRIGGERS) {
+      let from = 0;
+      for (;;) {
+        const i = s.indexOf(trig, from);
+        if (i < 0) break;
+        const after = s.slice(i + trig.length, i + trig.length + 6);
+        for (const r of CURSE_RESULTS) {
+          if (after.includes(r)) return trig + '…' + r;
+        }
+        from = i + trig.length;
+      }
+    }
+    return '';
+  }
+
+  /**
    * 判断一句 AI 的话【够不够格】当语气参照。
-   * 淘汰: 太短/太长 / 八股词 / 助手腔 / 叮嘱式乌鸦嘴 / 完全没接住用户的话。
+   * 淘汰: 太短/太长 / 八股词 / 助手腔 / 叮嘱式关心 / 乌鸦嘴诅咒句式 / 敷衍表态。
+   *
+   * @param {string} aiText
+   * @param {string} [userText]  已不用 (接话感判据 2026-12-06 关掉了), 留着是为了不改调用点
+   * @param {Set}    [userGrams] 同上
    */
   function judgeSample(aiText, userText, userGrams) {
     const reasons = [];
@@ -324,11 +770,36 @@
     const nag = NAGGING_WORDS.filter((w) => t.includes(w));
     if (nag.length) reasons.push('叮嘱:' + nag.join(','));
 
-    // 接话感: 跟用户那句话有没有词面交集 —— 没有 = 没接话, 在那儿自说自话
-    if (userText && len > 18) {
-      const ov = userGrams ? overlapWithGrams(userGrams, t) : overlapScore(userText, t);
-      if (ov < 0.06) reasons.push('没接话');
-    }
+    // 乌鸦嘴诅咒句式 (2026-12-06 用户定义: 做个啥 + 别 + 后面必是诅咒)
+    const curse = hasCursePattern(t);
+    if (curse) reasons.push('乌鸦嘴:' + curse);
+
+    // 敷衍 / 甩锅表态 (只表态, 不给东西)
+    const filler = FILLER_TURNS.filter((w) => t.includes(w));
+    if (filler.length) reasons.push('敷衍:' + filler.join(','));
+
+    // 【接话感判据 —— 2026-12-06 整个关掉】
+    //
+    //   原来: len > 18 且词面重合度 < 0.06 就淘汰 (判"没接话")。
+    //   实测打脸 (用户 2026-12-06 亲手给的 8 组语料):
+    //     "行, 把被角往旁边挪点, 老子现在就过去把你裹严实。"    ov=0.000  <- 被杀
+    //     "行, 把中间留个位子给老子。闭上眼睛好好睡..."          ov=0.000  <- 被杀
+    //     "祖宗, 这都快一点了, 你还顶着镜子研究你那下巴呢?"      ov=0.000  <- 被杀
+    //     "让我猜猜……难道是诚实豆?..."                         ov=0.045  <- 被杀
+    //   用户认可的 8 句里【被误杀 4 句】, 而且被杀的全是用户说有"活气"的那些。
+    //
+    //   根因: 那几句是【接住了但换了说法】("我们三抱一团" -> "留个位子"),
+    //         字面天然没有交集 —— 词面重合度测不出"接住", 反而把最活的杀掉了。
+    //   收紧到"只查短句"也不行: 短的认错句("我服了")、"别在这儿卖关子"照样被误杀,
+    //   而用户明说"不是不能认错服软"。
+    //
+    //   → 这个判据【整体关闭】。宁可放过一些, 也不能杀掉活气句。
+    //   → "没接话"改由 FILLER_TURNS (敷衍词表) 兜底 —— 那批短句本来就含
+    //     "行行行 / 给你了 / 自己看着办" 这类【只表态不给东西】的词。
+    //   → overlapScore / overlapWithGrams 保留(还导出着), 只是不再当淘汰理由。
+    //
+    // ⚠️ 代价: "你也别早说你要的是抹掉, 我当你要的是修边。" 这种
+    //   【纯指责、无内容】的句子现在拦不住 —— 靠界面上的删除按钮处理。
 
     return { ok: reasons.length === 0, reasons, text: t };
   }
@@ -364,15 +835,21 @@
       while (bucket.texts.length > WINDOW_SIZE) bucket.texts.shift();
 
       // ---- 好样本判定 + 入池 (动态挖掘) ----
-      // 持久化到 chat.settings: 刷新页面/重开 App 都不丢, 约束不断档。
+      // ⚠️ 2026-12-06 用户拍板: 【自动挖掘整个撤掉】。
+      //   "想用一种机械的办法去评判一句话说好是坏本来就难实现" —— 对,
+      //   实测也证明了这事做不成 (判据误杀用户认可的好句, 见 judgeSample 的注释)。
+      //   → 池子里的每一条改成【用户亲手挑的】(气泡菜单 -> 设精选)。
+      //   → 判定代码保留, 只是不执行 (AUTO_MINING_ENABLED = false)。
+      // ⚠️ recordAiText 的【词频统计】必须保留 —— 口头禅监测全靠它。
       const judge = judgeSample(cleaned, getPendingUserText(chatId));
-      if (judge.ok) {
+      if (AUTO_MINING_ENABLED && judge.ok && !isBanned(chat, judge.text)) {
         if (!chat.settings || typeof chat.settings !== 'object') chat.settings = {};
         const pool = Array.isArray(chat.settings.goodSamples) ? chat.settings.goodSamples : [];
         if (!pool.some((p) => p && p.t === judge.text)) {
           pool.push({ t: judge.text, ts: Date.now() });
-          while (pool.length > GOOD_POOL_MAX) pool.shift();
-          chat.settings.goodSamples = pool;
+          // 2026-12-06: 满了不再无脑 shift —— 收藏的(pin)不占名额、永不被挤。
+          // 只有【没收藏的】满了才从最旧的开始挤 (见 trimGoodPool)。
+          chat.settings.goodSamples = trimGoodPool(pool);
         }
       }
     } catch (e) {
@@ -400,6 +877,10 @@
    * ⚠️ 只【读】聊天记录, 不往 messages 里写任何东西 —— 池子落在 chat.settings.goodSamples。
    */
   async function seedFromHistory(chat) {
+    // ⚠️ 2026-12-06 用户拍板: 自动挖掘整个撤掉 (见 AUTO_MINING_ENABLED 的说明)。
+    //   以前的"回扫老历史 → 挖种子"整套逻辑 (找配对用户句 / 均匀采样 / 合并去重)
+    //   全部不再执行 —— 池子只装用户亲手选的句子。
+    if (!AUTO_MINING_ENABLED) return 0;
     if (!chat || chat.isGroup) return 0;
     const chatId = chat.id || chat.chatId;
     if (!chatId) return 0;
@@ -470,14 +951,23 @@
 
     // 合并: 回扫到的 + 池子里已有的 → 去重 → 按时间【升序】(新的在末尾)
     //   ⚠️ 必须升序: 轮换是按【时间分段】跨段取的, 排乱了场景分布就散了。
+    //   ⚠️ 2026-12-06: 用户删过的 (黑名单) 一律跳过 ——
+    //     不然回扫一次就把用户刚删掉的又挖回来, 删除等于白删。
+    const bannedSet = new Set(getBanned(chat));
     const merged = [];
     const seen = new Set();
     const all = found.concat(Array.isArray(settings.goodSamples) ? settings.goodSamples : []);
     all.sort((a, b) => (Number(a && a.ts) || 0) - (Number(b && b.ts) || 0));
     for (const p of all) {
       if (!p || !p.t || seen.has(p.t)) continue;
+      if (bannedSet.has(p.t)) continue;          // 用户删掉的, 不许再挖回来
       seen.add(p.t);
-      merged.push({ t: p.t, ts: Number(p.ts) || 0 });
+      // ⚠️ 2026-12-06: pin 必须带过来。
+      //   原来这里只 push({ t, ts }) —— 收藏标记被丢掉,
+      //   回扫一次所有收藏就全没了 (而且合并完还会被当成普通样本挤掉)。
+      const item = { t: p.t, ts: Number(p.ts) || 0 };
+      if (p.pin) item.pin = true;
+      merged.push(item);
     }
     // ---- 均匀采样: 覆盖整个时间轴, 保留率最高 ----
     //   ⚠️ 只取"最新的 40 条"会出事: 最近几十轮往往在聊同一件事
@@ -488,24 +978,32 @@
     //   做法: 等间隔取样 (整个时间轴均匀覆盖, 保留率最高)
     //        + 最早 3 条保底 (刚上手那会儿模型状态最好)
     //        + 最新 3 条保底 (最贴近现在的说话方式)。
+    //
+    //   2026-12-06: 收藏(pin)的【不参与采样、不占名额】——
+    //   先全部保住, 剩下的名额才留给自动采样。否则收藏会被采样逻辑挤掉。
     const keep = [];
     const keepSet = new Set();
+    let keepUnpinned = 0;                       // 已收的非收藏条数 (只它受 GOOD_POOL_MAX 限制)
     const pushKeep = (p) => {
-      if (!p || keep.length >= GOOD_POOL_MAX) return;
-      if (keepSet.has(p.t)) return;
+      if (!p || keepSet.has(p.t)) return;
+      if (!p.pin && keepUnpinned >= GOOD_POOL_MAX) return;
       keepSet.add(p.t);
+      if (!p.pin) keepUnpinned++;
       keep.push(p);
     };
-    const mTotal = merged.length;
+    for (const p of merged) if (p.pin) pushKeep(p);   // ① 收藏的先全保住
+
+    const unpinnedMerged = merged.filter((p) => !p.pin);  // ② 采样只在非收藏里做
+    const mTotal = unpinnedMerged.length;
     const RESERVE = 6;                                  // 留给"最早3 + 最新3"
     const sampleN = Math.max(1, Math.min(mTotal, GOOD_POOL_MAX) - RESERVE);
     for (let i = 0; i < sampleN; i++) {
       const idx = Math.round(i * (mTotal - 1) / Math.max(1, sampleN - 1));
-      pushKeep(merged[idx]);
+      pushKeep(unpinnedMerged[idx]);
     }
-    for (let i = 0; i < 3; i++) pushKeep(merged[i]);                    // 最早 3 条
-    for (let i = Math.max(0, mTotal - 3); i < mTotal; i++) pushKeep(merged[i]); // 最新 3 条
-    for (const p of merged) pushKeep(p);                                // 不够就补齐
+    for (let i = 0; i < 3; i++) pushKeep(unpinnedMerged[i]);                    // 最早 3 条
+    for (let i = Math.max(0, mTotal - 3); i < mTotal; i++) pushKeep(unpinnedMerged[i]); // 最新 3 条
+    for (const p of unpinnedMerged) pushKeep(p);                                // 不够就补齐
     keep.sort((a, b) => (Number(a.ts) || 0) - (Number(b.ts) || 0));
 
     if (!keep.length) {
@@ -559,6 +1057,11 @@
         );
       }
 
+      // ---- ③ 反例 (用户手动标的"这句不要学") ----
+      //   正反相邻: 先说"照这个语气说"(精选), 紧接着说"这几句不要学"(反例) + "改成这样"。
+      const anti = buildAntiSampleBlock(chat);
+      if (anti) parts.push(anti);
+
       const texts = bucket ? bucket.texts : [];
       if (texts.length < MIN_MESSAGES) {
         return parts.length ? '\n\n---\n\n' + parts.join('\n\n') : '';
@@ -604,6 +1107,197 @@
       console.warn('[风格自检] 生成提示段落失败:', e);
       return '';
     }
+  }
+
+  /**
+   * 沙盒专用: 把主聊天那几块【规训】打包成一段, 塞进影院 / 读书屋 / 旅行社的提示词。
+   *
+   * 【为什么必须有这个】(2026-12-06 用户实测)
+   *   用户原话: "在旅行社沙盒里, 那货说话又开始难听起来, 乌鸦嘴,
+   *             在影院、图书馆、旅行社这些沙盒里是不是没有给他加入内置提示词和示例?"
+   *   —— 查下来是【真的有缺失】, 不是错觉:
+   *     主聊天 (ai-response.js) 在 system prompt 末尾手动拼了三块:
+   *       ① Part 6 活人感兜底 (buildHumanTonePromptBlock, 只对自定义预设用户)
+   *       ② 语气范例 few-shot  (buildStyleFewShotBlock)
+   *       ③ 口头禅监测 / 动态风格锚 (buildStyleSelfCheckBlock)
+   *     而三个沙盒走的是【完全另一条路】:
+   *       影院 cinema-chat.js / 读书屋 reading-room.js / 旅行社 cove-walk-host.js
+   *       都是拿 CinemaChat.renderPromptText() 渲染出来的【模板本体】,
+   *       再 stripInstructionSystem() 剥掉 JSON 指令系统 —— 上面这三块一个都没有。
+   *
+   * 【实测数据】(用脚本模拟 stripInstructionSystem 跑默认 single 模板)
+   *   模板 7073 字 → 沙盒只拿到 2334 字 (砍掉 67%)。
+   *   Part 6 的一/二/三/四/六条都还在, 但【语气范例】【口头禅监测】两条全无 ——
+   *   而这两块恰恰是"最近几天专门做的规训", 主聊天有效、沙盒无效的落差就在这儿。
+   *
+   * 【为什么放这里, 不放各沙盒自己写】
+   *   三家沙盒有三个入口, 各写一遍必然散架 (语气范例只在一处生效那种 bug 迟早出现)。
+   *   这个函数跑在【宿主侧】(宿主才有 window.StyleFewShot / window.StyleSelfCheck /
+   *   window.getHumanTonePromptBlock), 沙盒自己拿不到这些模块。
+   *
+   * 【顺序】跟主聊天 ai-response.js 一字不差:
+   *   Part 6 (抽象规则) → 语气范例 (目标示范) → 口头禅监测 (具体指控)
+   *   末尾权重最高, 所以最具体的那块放最后。
+   *
+   * @param {object} chat
+   * @returns {string} 直接 += 到 system prompt 末尾的文本; 没东西可加时返回 ''
+   */
+  function buildSandboxStyleBlock(chat, sandboxKind) {
+    try {
+      if (!chat || chat.isGroup) return '';
+      const parts = [];
+
+      // ---- ① Part 6 活人感兜底 ----
+      // 只在【自定义预设】用户身上需要: 默认预设的模板里自带 Part 6,
+      // 而沙盒拿的就是那份模板; 自定义预设是"整段顶掉", 模板里没有 Part 6。
+      // (判断条件与 ai-response.js 的 buildHumanTonePromptBlock 保持一致)
+      try {
+        const gs = (typeof window !== 'undefined' && window.state) ? window.state.globalSettings : null;
+        const customOn = !!(gs && gs.customChatPromptEnabled);
+        const customText = customOn ? String(gs.customChatPromptSingle || '').trim() : '';
+        if (customOn && customText) {
+          const getBlock = window.getHumanTonePromptBlock;
+          if (typeof getBlock === 'function') {
+            const tone = getBlock();
+            if (tone) parts.push(String(tone));
+          }
+        }
+      } catch (e) { /* 读不到设置就算了, 别影响聊天 */ }
+
+      // ---- ② 语气范例 (few-shot) ----
+      try {
+        const fs = window.StyleFewShot;
+        if (fs && typeof fs.buildFewShotBlock === 'function') {
+          const few = fs.buildFewShotBlock(chat);
+          if (few) parts.push(String(few));
+        }
+      } catch (e) {
+        console.warn('[沙盒风格块] 语气范例生成失败:', e);
+      }
+
+      // ---- ③ 口头禅监测 + 动态风格锚 + 好样本池 ----
+      const self = buildStyleSelfCheckBlock(chat);
+      if (self) parts.push(self);
+
+      // ---- ④ 画面自检 (沙盒版 · 2026-12-06) ----
+      // sandboxKind 决定用哪套自问: cinema / reading / walk ——
+      // 三个沙盒的逻辑错误类型完全不同 (见 buildSandboxSceneCheckBlock 的注释)。
+      const scene = buildSandboxSceneCheckBlock(sandboxKind);
+      if (scene) parts.push(scene);
+
+      if (!parts.length) return '';
+      // 每个子块自己带 "\n\n---\n\n" 前缀 (见各 buildXxxBlock 的 return),
+      // 所以这里直接 join 就行, 不要自己再加分隔符 —— 会变成两条分割线。
+      return parts.join('\n');
+    } catch (e) {
+      console.warn('[沙盒风格块] 生成失败:', e);
+      return '';
+    }
+  }
+
+  /**
+   * 沙盒版「画面自检」段落。
+   *
+   * 【为什么沙盒要单独一份, 不能直接用主聊天的 scene_check】
+   *   主聊天 (v0.2.166.0) 靠思维链的 scene_check 字段落地 —— 但三个沙盒
+   *   (影院 cinema-chat.js / 读书屋 reading-room.js / 旅行社 cove-walk-host.js)
+   *   都走 stripInstructionSystem(), 那套东西被整段剥掉了:
+   *     · 思维链 JSON 那行没了  -> 沙盒是【纯文字输出】, 模型压根不产思维链
+   *     · 2.1 专节没了           -> 三类自问 + 正反例全被砍掉
+   *   实测: 模板 9133 字 -> 沙盒只拿到 3163 字。
+   *   → 沙盒里 scene_check 字段【无处可写】, 必须换成"在心里过一遍"的纯文字版。
+   *
+   * 【但 Part 6 第七条活着】
+   *   剥的时候只砍 "## " / "# " 级小节, Part 6 第七条是 "## 七、..." -> 保留。
+   *   所以沙盒里本来就有"三类自问 + 车尾正例", 只是缺了"必须落实到开口前"这一步。
+   *   这一块就是补上那一步, 并且把三类自问重述一遍(沙盒那份被砍的部分在这里补回)。
+   *
+   * 【为什么要按沙盒定制, 不能抄主聊天那份】 ⚠️ 2026-12-06 用户当场指出来的
+   *   "沙盒里的你修没修啊" —— 抄主聊天的例子等于没修:
+   *     主聊天是"两个人在聊天"(骑自行车、坐后座)
+   *     影院是【一起看剧】, 书屋是【一起读书】, 街上是【肩并肩散步】
+   *   "坐后座回头看到车尾"在影院/书屋/街上根本不成立 -> 抄过去等于抄了一段废话,
+   *   还会把模型注意力引到无关场景上。
+   *   而且三个沙盒真正会翻车的【逻辑错误类型完全不同】:
+   *     影院: AI 看不见画面 -> 最容易犯的错是【把剧情当成两人共同经历】
+   *           ("你也这么说" / 把剧里的话记成对方说的)
+   *     书屋: 讨论的是书 -> 最容易犯的错是【把书里的人物/情节当成在场的对方】
+   *           ("你爸当时肯定急坏了" —— 那是书里人物的爸爸)
+   *     街上: 并排走 -> 最容易犯的错是【方位和画面来源】
+   *           (把并肩走说成面对面; 把眼前的街景说成"照片里")
+   *   所以按沙盒各给各的自问 + 各自的正反例。
+   *
+   * 【措辞为什么不一样】
+   *   主聊天说"写进 scene_check", 沙盒不能说 —— 提了字段名模型会去找一个不存在的字段,
+   *   或者更糟: 试着把 "scene_check: xxx" 直接吐出来 (沙盒是纯文字, 会被显示出来)。
+   *   所以这里一律说"在心里过一遍 / 开口前先问自己", 不出现任何字段名。
+   *
+   * 【参数】kind: 'cinema' | 'reading' | 'walk' | ''(通用兜底)
+   *
+   * 【顺序】放最后 —— LLM 对最后读到的指令权重最高, 跟主聊天同一个道理。
+   */
+  function buildSandboxSceneCheckBlock(kind) {
+    const k = String(kind || '').toLowerCase();
+
+    // ---- 各沙盒专属的自问 + 正反例 ----
+    let body;
+    if (k === 'cinema') {
+      body = [
+        '· **电视里演的是谁？跟我们在座的人有什么关系？** 没有关系 —— 电视里的人不是我们。',
+        '· **这句话是"我们"一起经历过的，还是"电视里演过的"？** 别混成一件。',
+        '· **刚才是谁说了这句话？** 剧里的人说的，不等于旁边这个人说的。',
+        '',
+        '· 电视里演到"他拿起电话说我不信你"',
+        '  ✗ "你也这么说"        ✓ "他这句说得也太狠了吧"',
+        '· 剧情里演到两个人吵架',
+        '  ✗ "咱俩别为这点事吵架"  ✓ "他俩这架吵得比电视剧还热闹"'
+      ];
+    } else if (k === 'reading') {
+      body = [
+        '· **书里的人，和在座的这个人，是两拨人。** 别把书里的情节说成对方刚经历的事。',
+        '· **这句话是书里写的，还是刚才聊出来的？** 别混。',
+        '· **书里的事，是真实发生过的吗？** 小说里的事不是历史，别当史实讲。',
+        '',
+        '· 书上写到主角的父亲病重',
+        '  ✗ "你爸当时肯定急坏了"  ✓ "他爸那会儿急得不行，看得我都攥紧了书"',
+        '· 书里提到某个年代',
+        '  ✗ "那年你正好赶上了"    ✓ "那会儿的人过得是真不容易"'
+      ];
+    } else if (k === 'walk') {
+      body = [
+        '· **我们是并排走着，还是面对面？** 并排 —— 别写成面对面站着。',
+        '· **我看见的是眼前的街景，还是"某张照片"？** 是眼前 —— 别写成解说词。',
+        '· **刚才走过去的是谁、从哪个方向？** 方向别搞反。',
+        '',
+        '· 你俩并排走在街上，前面有人走过来',
+        '  ✗ "那个人朝你走过来"   ✓ "哎，那人朝我们这边来了"',
+        '· 你正看着街边一家店',
+        '  ✗ "照片里这家店挺有意思" ✓ "这家店看着还挺有意思，要不进去看看"'
+      ];
+    } else {
+      // 通用兜底 (不针对具体沙盒): 只给三类自问, 不抄具体场景例子
+      body = [
+        '· **谁在哪儿、朝哪边？**',
+        '· **这个动作是他做还是我做？做完是省事还是更累？**',
+        '· **这句话是谁说的？**'
+      ];
+    }
+
+    return [
+      '',
+      '---',
+      '',
+      '# 开口前, 先在心里把画面走一遍',
+      '',
+      '上面那几个问题不是"知道就行"，是**每次开口前都要在心里过一遍**——',
+      // ⚠️ 必须展开 (...body), 不能直接写 body ——
+      //   直接写 body 是把【数组】放进数组字面量, 外层 join('\n') 会对它 toString()
+      //   -> 数组元素被逗号连成一行 ("...不是我们。,· **这句话是..."),
+      //   自问和正反例全挤成一坨, 模型读起来像一句胡话。
+      ...body,
+      '',
+      '一句话说不圆，就换个说法说，别硬圆。'
+    ].join('\n');
   }
 
   /**
@@ -683,12 +1377,24 @@
   window.StyleSelfCheck = {
     recordAiText,
     buildStyleSelfCheckBlock,
+    buildSandboxStyleBlock,
+    buildSandboxSceneCheckBlock,
+    toggleGoodSamplePin,
+    addFeaturedSample,
+    removeGoodSample,
+    clearGoodPool,
+    addAntiSample,
+    removeAntiSample,
+    buildAntiSampleBlock,
+    trimGoodPool,
     setPendingUserText,
     getPendingUserText,
     seedFromHistory,
     ensureSeeded,
     clearChat,
     debugStats,
+    GOOD_POOL_MAX,
+    GOOD_PIN_MAX,
     _internal: { extractGrams, findOverusedWords, findRepeatedEdges, findLengthMonotony, judgeSample, overlapScore, pickGoodSamples }
   };
 })();

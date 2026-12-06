@@ -161,9 +161,9 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- 第四层：AI 核心 -->
   <!-- 🆕 2026-12-05 口头禅监测器 + 动态风格锚 (统计这个模型刚说的话, 找出它重复的词/句式)
        必须排在 ai-response.js 前面 —— ai-response.js 在运行时调 window.StyleSelfCheck -->
-  <script src="modules/style-selfcheck.js?v=0.0.4" defer></script>
+  <script src="modules/style-selfcheck.js?v=0.0.10" defer></script>
   <script src="modules/style-few-shot.js?v=0.0.2" defer></script>
-  <script src="modules/ai-response.js?v=0.0.75" defer></script>
+  <script src="modules/ai-response.js?v=0.0.76" defer></script>
   <script src="modules/ai-group.js?v=0.0.53" defer></script>
   <!-- 第五层：功能模块 -->
   <script src="modules/music-player.js?v=0.0.46" defer></script>
@@ -181,10 +181,10 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- v0.5.0 P12/P13: 视频通话 AI 说话口型 + 元音嘴型 (独立模块, 无外部依赖; 必须在 tts-audio.js 之前加载) -->
   <script src="modules/call-lip-sync.js?v=0.0.2" defer></script>
   <script src="modules/video-voice-call.js?v=0.0.91" defer></script>
-  <script src="modules/message-actions.js?v=0.0.38" defer></script>
+  <script src="modules/message-actions.js?v=0.0.40" defer></script>
   <script src="modules/nai-imagen.js?v=0.0.37" defer></script>
   <script src="modules/backup-import-export.js?v=0.0.40" defer></script>
-  <script src="modules/settings-presets.js?v=0.0.99" defer></script>
+  <script src="modules/settings-presets.js?v=0.0.101" defer></script>
   <script src="modules/chat-settings-presets.js?v=0.0.37" defer></script>
   <!-- 🔴 2026-11-27 新增: 角色设置页「AI 后台活动」面板 UI -->
   <script src="modules/bg-activity-panel.js?v=0.1.0" defer></script>
@@ -203,10 +203,10 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <script src="modules/werewolf.js?v=0.0.37" defer></script>
   <!-- 读书屋 (2026-11-01): 存储层 + 宿主桥接。阅读室本体在 reading-sandbox/ 沙盒里。 -->
   <script src="modules/reading-storage.js?v=0.1.3" defer></script>
-  <script src="modules/reading-room.js?v=0.1.9" defer></script>
+  <script src="modules/reading-room.js?v=0.1.11" defer></script>
   <!-- 云中漫步 (2026-12-01): 免卡街景，宿主桥接。2026-12-02 改成走【主 API】——
        街景对话由宿主直接发多模态请求（主聊天/影院同一套，含谷歌 Key 池轮询）。 -->
-  <script src="modules/cove-walk-host.js?v=0.1.9" defer></script>
+  <script src="modules/cove-walk-host.js?v=0.1.11" defer></script>
 
   <!-- 第七层：其余功能 -->
   <script src="api-config.js?v=0.0.36" defer></script>
@@ -270,8 +270,8 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- PIN/城市（依赖 DOM） -->
   <script src="modules/init-pin-city.js?v=0.0.37" defer></script>
   <!-- 事件绑定和功能（依赖 state, db） -->
-  <script src="modules/init-event-bindingsA.js?v=0.0.56" defer></script>
-  <script src="modules/init-event-bindingsB.js?v=0.0.47" defer></script>
+  <script src="modules/init-event-bindingsA.js?v=0.0.60" defer></script>
+  <script src="modules/init-event-bindingsB.js?v=0.0.49" defer></script>
   <script src="modules/init-features.js?v=0.0.48" defer></script>
   <!-- Cinema Room (v0.1.0, 2026-10-04 第一阶段): 家庭影院模块。
        旧「一起看电影」已于 2026-10-07 整体删除(代码+入口), 只保留本模块。
@@ -281,7 +281,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- 图片压缩 (2026-10-05): 上传房间背景时把 3~5MB 的 iPhone 照片压到 ~100KB。
        必须在 cinema-room.js 之前 —— 它在加载时就要拿到 window.CinemaImage。 -->
   <script src="modules/cinema-img.js?v=1.0.1" defer></script>
-  <script src="modules/cinema-room.js?v=0.35.3" defer></script>
+  <script src="modules/cinema-room.js?v=0.35.5" defer></script>
   <link rel="stylesheet" href="modules/cinema-room.css?v=0.39.2">
   <!-- Cinema Room 的 Gemini 3.8 Live 桥接层 (协议层仍是 live-client.js)。
        必须在 cinema-room.js 之后加载 —— cinema-room.js 打开房间时才会调它。 -->
@@ -290,7 +290,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
        陪聊改走【主聊天的主 API】: 人设 / 长期记忆 / 主聊天历史 / 影院剧情记忆,
        性格跟外面聊天一致。Live 只负责看画面 + 写剧情记忆。
        必须在 cinema-live.js 之后加载 —— 它要用 CinemaLive 暴露的气泡渲染和剧情记忆。 -->
-  <script src="modules/cinema-chat.js?v=0.2.6" defer></script>
+  <script src="modules/cinema-chat.js?v=0.2.8" defer></script>
   <!-- 宠物屋 (Cove 灵宠屋前端移植版, 2026-10-23)
        纯前端: 数据存本机 IndexedDB (独立库 PetNestDB), 不需要后端。
        规则与素材移植自 https://github.com/moonlin1213/cove-pet-nest (MIT)
@@ -5162,6 +5162,40 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
                 </div>
             </div>
 
+            <!-- 🆕 2026-12-06 精选语气 (手动挑, 不是自动挖的)。
+                 用户 2026-12-06 拍板: "想用一种机械的办法去评判一句话说好是坏本来就难实现,
+                 不如这样, 撤掉这个自动挖掘, 改为在每句气泡上长按弹出来的那个
+                 多选, 复制, 引用的弹窗里增加一个设精选, 到时候我自己看着什么写得好,
+                 自己把那句手动加入精选"
+                 → 自动挖掘已关 (style-selfcheck.js 的 AUTO_MINING_ENABLED = false)。
+                 → 这里显示的就是用户亲手挑的那些句子, 每轮挑 2 条进提示词。
+                 内容由 modules/init-event-bindingsA.js 渲染到 #ai-style-auto-samples。 -->
+            <div class="settings-item-block" id="ai-style-auto-samples-group">
+                <label>我精选的语气（AI 照着这些句子的方式说话）</label>
+                <div id="ai-style-auto-samples" style="font-size: 12px; line-height: 1.7; color: var(--text-secondary); background: rgba(0,0,0,0.03); border-radius: 8px; padding: 8px 10px; max-height: 190px; overflow-y: auto;">加载中…</div>
+                <div style="font-size: 11px; color: var(--text-secondary); margin-top: 5px; line-height: 1.5;">
+                    <b>怎么加</b>：长按任意一条 AI 说的话 → 弹窗里点「<b>设精选</b>」，那句话就进来了。<br>
+                    <b>怎么删</b>：点每条后面的 <b>×</b>。删除后它不会再回来。<br>
+                    每轮挑 2 条拼进提示词当语气参照（跟上面手填的范例是两套，都会用）。
+                </div>
+            </div>
+
+            <!-- 🆕 2026-12-06 我标的反例 (手动挑, 这几句不要学)
+                 用户原话: "需要惩罚的句子也由我来选, 但是如何才能让模型觉得受了惩罚下次避免"
+                 → 模型没有奖惩, 它只读上下文。所以"惩罚"的实现是:
+                   把这些句子连同"为什么不好"写进提示词, 并且【配一条精选里的正例】。
+                   只说"不要什么"模型执行不了, 要说"改成什么"。
+                 内容由 modules/init-event-bindingsA.js 渲染到 #ai-style-anti-samples。 -->
+            <div class="settings-item-block" id="ai-style-anti-samples-group">
+                <label>我标的反例（AI 不要学这几句）</label>
+                <div id="ai-style-anti-samples" style="font-size: 12px; line-height: 1.7; color: var(--text-secondary); background: rgba(0,0,0,0.03); border-radius: 8px; padding: 8px 10px; max-height: 160px; overflow-y: auto;">加载中…</div>
+                <div style="font-size: 11px; color: var(--text-secondary); margin-top: 5px; line-height: 1.5;">
+                    <b>怎么加</b>：长按任意一条 AI 说的话 → 弹窗里点「<b>设反例</b>」，可以顺手写一句"这句话为什么不好"（不写也行）。<br>
+                    <b>怎么删</b>：点每条后面的 <b>×</b>。<br>
+                    反例会跟你选的精选一起进提示词，AI 照着精选的说话，避开反例那些。
+                </div>
+            </div>
+
             <div class="settings-item-block" id="ai-birthday-group">
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; height: 30px;">
                     <label for="ai-dynamic-age-toggle" style="line-height: 30px;">动态角色年龄</label>
@@ -6795,7 +6829,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <div id="message-actions-modal" class="modal">
     <div id="custom-modal" style="width: 250px;">
       <div class="custom-modal-footer"> <button id="edit-message-btn" data-lang-key="edit">编辑消息</button> <button id="copy-message-btn">复制文本</button> <button id="copy-timestamp-btn">复制时间戳</button> <button id="recall-message-btn">撤回</button> <button id="publish-to-announcement-btn" style="display: none;">发布到公告板</button>
-        <button id="translate-message-btn">翻译</button> <button id="quote-message-btn">引用</button> <button id="forward-message-btn">转发</button> <button id="select-message-btn">进入多选</button> <button id="cancel-message-action-btn" style="margin-top: 8px; border-radius: 8px; background-color: #f0f0f0;"data-lang-key="cancel">取消</button> </div>
+        <button id="translate-message-btn">翻译</button> <button id="quote-message-btn">引用</button> <button id="forward-message-btn">转发</button> <button id="select-message-btn">进入多选</button> <button id="mark-featured-message-btn">设精选</button> <button id="mark-anti-sample-btn">设反例</button> <button id="cancel-message-action-btn" style="margin-top: 8px; border-radius: 8px; background-color: #f0f0f0;"data-lang-key="cancel">取消</button> </div>
     </div>
   </div>
   <div id="post-actions-modal" class="modal">

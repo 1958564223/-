@@ -13,6 +13,23 @@
     const chat = state.chats[state.activeChatId];
     document.getElementById('publish-to-announcement-btn').style.display = chat.isGroup ? 'block' : 'none';
 
+    // 「设精选」/「设反例」只对 AI 说的话有意义 —— 都是让 AI 学/不学它的语气,
+    // 用户自己说的话没有语气可学。 (2026-12-06 用户拍板改手动精选时加的)
+    const featBtn = document.getElementById('mark-featured-message-btn');
+    const antiBtn = document.getElementById('mark-anti-sample-btn');
+    if (featBtn || antiBtn) {
+      let msg = null;
+      const pools = [chat && chat.history, state.currentMessages];
+      for (const list of pools) {
+        if (!Array.isArray(list)) continue;
+        msg = list.find((m) => m && Number(m.timestamp) === Number(timestamp));
+        if (msg) break;
+      }
+      const isAiText = !!(msg && msg.role === 'assistant' && (!msg.type || msg.type === 'text'));
+      if (featBtn) featBtn.style.display = isAiText ? 'block' : 'none';
+      if (antiBtn) antiBtn.style.display = isAiText ? 'block' : 'none';
+    }
+
     if (isSelectionMode) return;
 
     activeMessageTimestamp = timestamp;
