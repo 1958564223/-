@@ -161,9 +161,9 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- 第四层：AI 核心 -->
   <!-- 🆕 2026-12-05 口头禅监测器 + 动态风格锚 (统计这个模型刚说的话, 找出它重复的词/句式)
        必须排在 ai-response.js 前面 —— ai-response.js 在运行时调 window.StyleSelfCheck -->
-  <script src="modules/style-selfcheck.js?v=0.0.11" defer></script>
+  <script src="modules/style-selfcheck.js?v=0.0.12" defer></script>
   <script src="modules/style-few-shot.js?v=0.0.3" defer></script>
-  <script src="modules/ai-response.js?v=0.0.76" defer></script>
+  <script src="modules/ai-response.js?v=0.0.77" defer></script>
   <script src="modules/ai-group.js?v=0.0.53" defer></script>
   <!-- 第五层：功能模块 -->
   <script src="modules/music-player.js?v=0.0.46" defer></script>
@@ -270,8 +270,8 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- PIN/城市（依赖 DOM） -->
   <script src="modules/init-pin-city.js?v=0.0.37" defer></script>
   <!-- 事件绑定和功能（依赖 state, db） -->
-  <script src="modules/init-event-bindingsA.js?v=0.0.61" defer></script>
-  <script src="modules/init-event-bindingsB.js?v=0.0.50" defer></script>
+  <script src="modules/init-event-bindingsA.js?v=0.0.62" defer></script>
+  <script src="modules/init-event-bindingsB.js?v=0.0.51" defer></script>
   <script src="modules/init-features.js?v=0.0.48" defer></script>
   <!-- Cinema Room (v0.1.0, 2026-10-04 第一阶段): 家庭影院模块。
        旧「一起看电影」已于 2026-10-07 整体删除(代码+入口), 只保留本模块。
@@ -5159,8 +5159,12 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
                 <div style="font-size: 11px; color: var(--text-secondary); margin-top: 5px; line-height: 1.5;">
                     贴几段这个角色语气最好的对话, AI 会照着这个语气说话。留空 = 不用。<br>
                     不知道怎么整理? 把这个角色【导出聊天记录】得到的 JSON 内容整个粘进上面的框就行, 会自动挑出对话部分。<br>
+                    打字即自动保存, 不用再点右上角的保存。<br>
                     ⚠️ 范例只用来学说话方式, 里面的事不会被当成你们共同的回忆。
                 </div>
+                <!-- ⭐ 2026-12-06: 显示"填的东西到底进没进提示词" —— 以前界面上填着,
+                     提示词里却是空的, 根本看不出来 (用户原话: "合着模型根本没看见？") -->
+                <div id="ai-style-few-shot-hint" style="font-size: 11px; color: var(--text-primary); margin-top: 5px; line-height: 1.5;"></div>
             </div>
 
             <!-- 🆕 2026-12-06 精选语气 (手动挑, 不是自动挖的)。

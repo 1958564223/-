@@ -3638,6 +3638,10 @@ window.initEventBindingsA = async function(state, db) {
         // 语气范例 (few-shot) —— 跟着角色走, 空的显示空串
         const fewShotEl = document.getElementById('ai-style-few-shot');
         if (fewShotEl) fewShotEl.value = chat.settings.styleFewShot || '';
+        // ⭐ 2026-12-06: 顺手显示"现在有几组范例真的进了提示词"。
+        //   起因: 用户问"合着模型根本没看见?" —— 界面上填着内容, 但提示词里是空的,
+        //   根本看不出来。这个提示把"填的东西进没进提示词"变成【看得见】的。
+        try { updateFewShotHint(chat); } catch (e) { /* 提示算不出来就算了 */ }
 
         // 我精选的语气 (手动挑的) —— 2026-12-06
         //
@@ -3681,7 +3685,6 @@ window.initEventBindingsA = async function(state, db) {
             const headText = document.createElement('span');
             headText.style.flex = '1 1 auto';
             headText.textContent = '共 ' + pool.length + ' 条精选（每轮挑 2 条）';
-              + '（每轮挑 2 条）';
             head.appendChild(headText);
             // 2026-12-06 用户诉求: "全是低质量对话啊" —— 逐条删太累, 给个一键清空。
             if (pool.length) {
@@ -4032,6 +4035,29 @@ window.initEventBindingsA = async function(state, db) {
           }
         });
 
+        // ⚠️ 上面的监听每次打开面板都会再绑一遍 (老问题, 不动它)。
+        //   下面这个【语气范例自动保存】必须防重复绑定, 否则输入一次会存 N 次。
+        const fewShotBox = document.getElementById('ai-style-few-shot');
+        if (fewShotBox && !fewShotBox.dataset.autoSaveBound) {
+          fewShotBox.dataset.autoSaveBound = '1';
+          let saveTimer = null;
+          fewShotBox.addEventListener('input', () => {
+            clearTimeout(saveTimer);
+            saveTimer = setTimeout(async () => {
+              try {
+                const ch = state.chats && state.chats[state.activeChatId];
+                if (!ch) return;
+                if (!ch.settings) ch.settings = {};
+                const val = fewShotBox.value;
+                if (String(ch.settings.styleFewShot || '') === val) return;
+                ch.settings.styleFewShot = val;
+                await window.messageStore?.persistChatMeta?.(ch);
+                try { updateFewShotHint(ch, '已自动保存'); } catch (e) { /* noop */ }
+              } catch (e) { /* 存不上就算了, 不打断输入 */ }
+            }, 700);
+          });
+        }
+
         // 为多选框容器添加事件监听
         document.getElementById('world-book-checkboxes-container').addEventListener('change', updateTokenCountDisplay);
         document.getElementById('linked-chats-checkboxes-container').addEventListener('change', updateTokenCountDisplay);
@@ -4047,6 +4073,51 @@ window.initEventBindingsA = async function(state, db) {
     });
 
 
+
+    /**
+     * 【显示"语气范例现在有几组真的进了提示词"】(2026-12-06)
+     *
+     * 【为什么必须有】用户实测原话: "你不是弄了个示例句子框吗？合着模型根本没看见？"
+     *   —— 界面上明明填着内容, 但提示词里那部分是空的 (因为没点保存 / 格式不对 /
+     *   或者被末尾别的块压过去)。光看界面看不出来, 只能靠猜。
+     *   → 这里把"解析出几组 + 精选几条 + 反例几条"直接写在框下面, 一眼能看到。
+     *
+     * @param {object} chat
+     * @param {string} [savedText] 额外提示 (比如"已自动保存")
+     */
+    function updateFewShotHint(chat, savedText) {
+      const el = document.getElementById('ai-style-few-shot-hint');
+      if (!el) return;
+      const parts = [];
+      try {
+        const raw = chat && chat.settings ? chat.settings.styleFewShot : '';
+        if (raw && String(raw).trim()) {
+          const FS = window.StyleFewShot;
+          const turns = FS && typeof FS.parseFewShot === 'function'
+            ? FS.parseFewShot(String(raw), chat) : [];
+          const usable = turns.filter(t => t && t.ai);
+          parts.push(usable.length ? ('语气范例 ' + usable.length + ' 组会进提示词（每轮给 4 组）')
+                                   : '语气范例解析不出完整问答 —— 检查格式是不是「用户：xxx / 你：xxx」');
+        } else {
+          parts.push('语气范例是空的 —— 现在提示词里没有任何范例');
+        }
+      } catch (e) { /* 算不出来就不显示 */ }
+
+      try {
+        const pool = chat && chat.settings && Array.isArray(chat.settings.goodSamples)
+          ? chat.settings.goodSamples : [];
+        if (pool.length) {
+          const withCtx = pool.filter(p => p && p.u).length;
+          parts.push('精选 ' + pool.length + ' 条（带用户上文 ' + withCtx + ' 条）');
+        }
+        const anti = chat && chat.settings && Array.isArray(chat.settings.antiSamples)
+          ? chat.settings.antiSamples : [];
+        if (anti.length) parts.push('反例 ' + anti.length + ' 条');
+      } catch (e) { /* noop */ }
+
+      if (savedText) parts.push(savedText);
+      el.textContent = parts.join(' · ');
+    }
 
     function renderGroupMemberSettings(members) {
       const container = document.getElementById('group-members-settings');

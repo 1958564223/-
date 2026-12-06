@@ -167,6 +167,46 @@
   }
 
   /**
+   * 给反例块挑一条【带用户上文的正例】(2026-12-06)
+   *
+   * 【为什么要带上文】见 buildAntiSampleBlock 里的说明:
+   *   只给一句孤立金句当"改成这样", 模型学到的就是"说一句短的独立狠话" ——
+   *   正是用户实测的"必然两个气泡、全是安全话、没角色性格"。
+   *
+   * @param {object} chat
+   * @param {object|null} good  精选池里挑到的那条 (可能没有 u)
+   * @param {Set} antiTexts 已经被标成反例的句子
+   * @returns {{t:string, u:string}|null}
+   */
+  function pickAntiPositive(chat, good, antiTexts) {
+    // ① 精选里带用户上文的
+    if (good && good.t && good.u) return { t: good.t, u: String(good.u).trim() };
+
+    // ② 精选池里随便找一条带 u 的
+    const pool = Array.isArray(chat.settings && chat.settings.goodSamples) ? chat.settings.goodSamples : [];
+    for (const p of pool) {
+      if (p && p.t && p.u && !antiTexts.has(p.t)) {
+        return { t: p.t, u: String(p.u).trim() };
+      }
+    }
+
+    // ③ 用户手填的「语气范例」里取第一组完整的 (那本来就是带上下文的对话)
+    try {
+      const FS = window.StyleFewShot;
+      const raw = chat.settings && chat.settings.styleFewShot;
+      if (FS && typeof FS.parseFewShot === 'function' && raw && String(raw).trim()) {
+        const turns = FS.parseFewShot(String(raw), chat);
+        const hit = turns.find((t) => t && t.ai && t.user);
+        if (hit) return { t: String(hit.ai).split('\n')[0], u: String(hit.user).trim() };
+      }
+    } catch (e) { /* 拿不到就算了 */ }
+
+    // ④ 都没有 → 退回精选的单句
+    if (good && good.t) return { t: good.t, u: '' };
+    return null;
+  }
+
+  /**
    * 生成「这几句不要学」块。
    *
    * 【为什么这么写】(2026-12-06)
@@ -194,14 +234,31 @@
       parts.push('【这几句不要学】');
       parts.push(lines.join('\n'));
 
-      // 配一条精选里的正例 (具体证据 —— 说"改成什么", 不说"不要什么")
+      // 配一条正例 (具体证据 —— 说"改成什么", 不说"不要什么")
       // ⚠️ 这里【不调 pickGoodSamples】—— 它会推进轮换游标, 那是精选块自己的事。
       const pool = Array.isArray(chat.settings.goodSamples) ? chat.settings.goodSamples : [];
       const antiTexts = new Set(list.map((a) => a && a.t));
       const good = pool.find((p) => p && p.t && !antiTexts.has(p.t));
-      if (good) {
+
+      // ⚠️ 2026-12-06 用户实测发现的最后一根稻草:
+      //   原来配的正例是精选池里的【一句孤立单句】, 于是提示词末尾最后一行是
+      //     "改成这样: 「去你的，什么死感」"
+      //   模型最后读到的指令 = "改成这样一句短的、狠的、没头没尾的金句"
+      //   → 表现就是: 必然两个气泡、全是安全话、没角色性格、不像催我睡觉。
+      //
+      //   修法: 配对正例必须【带用户上文的完整回合】。
+      //     ① 优先用精选里已经配对好的 (有 u 字段的)
+      //     ② 没有的话, 从用户手填的「语气范例」里取第一组 (那本来就是完整对话)
+      //     ③ 都没有 → 退回单句 (总比不给强)
+      const goodPair = pickAntiPositive(chat, good, antiTexts);
+      if (goodPair) {
         parts.push('改成这样：');
-        parts.push('· 「' + good.t + '」');
+        if (goodPair.u) {
+          parts.push('用户：' + goodPair.u);
+          parts.push('你：' + goodPair.t);
+        } else {
+          parts.push('· 「' + goodPair.t + '」');
+        }
       }
 
       return parts.join('\n');
@@ -338,9 +395,13 @@
    *
    * @param {object} chat
    * @param {string} text  要精选的那句话
+   * @param {string} [prevUser]  这句话【前面那条用户说的话】——
+   *   ⚠️ 2026-12-06 用户实测发现的关键: 没有它, 精选进提示词就是
+   *     一句【没有上下文的孤立金句】, 模型只能学到"说话腔调",
+   *     学不到"怎么接话" —— 而"接得住话"才是活人感的核心。
    * @returns {{ok:boolean, added?:boolean, remaining?:number, reason?:string, limit?:number}}
    */
-  function addFeaturedSample(chat, text) {
+  function addFeaturedSample(chat, text, prevUser) {
     try {
       if (!chat || !chat.settings) return { ok: false, reason: 'no_chat' };
       // 用跟挖掘时同一套清洗 (去 emoji / 去 (chuckle) 动作标记), 两边一致
@@ -356,7 +417,8 @@
         return { ok: false, reason: 'full', limit: GOOD_FEATURED_MAX };
       }
 
-      pool.push({ t, ts: Date.now(), pin: true });
+      const u = String(prevUser == null ? '' : prevUser).trim().slice(0, 200);
+      pool.push({ t, ts: Date.now(), pin: true, u });
       chat.settings.goodSamples = pool;
 
       persistChatMeta(chat);
@@ -403,6 +465,60 @@
     } catch (e) {
       console.warn('[风格自检] 删除失败:', e);
       return { ok: false, reason: 'error' };
+    }
+  }
+
+  /**
+   * 【给存量的精选补上配对的用户句】(2026-12-06)
+   *
+   * 【为什么需要】精选是 2026-12-06 才改手动加入的, 之前加的那几条
+   *   没有存用户句 (那时候压根没这个字段) → 进提示词还是孤立金句。
+   *   → 这里按精选的时间戳, 去 messages 表里找它【前面最近的一条用户消息】补上。
+   *
+   * 【为什么是 async】要查 IndexedDB。调用方在主聊天链路 await 它,
+   *   沙盒链路是同步函数, 那条路不补 (新设的精选本来就带 u)。
+   *
+   * @returns {Promise<number>} 补上了几条
+   */
+  async function enrichFeaturedWithUserCtx(chat) {
+    try {
+      if (!chat || !chat.settings) return 0;
+      const pool = Array.isArray(chat.settings.goodSamples) ? chat.settings.goodSamples : [];
+      if (!pool.length) return 0;
+      const need = pool.filter((p) => p && p.t && !p.u && Number(p.ts) > 0);
+      if (!need.length) return 0;
+
+      const chatId = chat.id || chat.chatId;
+      const db = window.db;
+      if (!db || !db.messages || !chatId) return 0;
+
+      const rows = await db.messages.where('chatId').equals(chatId).toArray();
+      if (!rows || !rows.length) return 0;
+      rows.sort((a, b) => (Number(a && a.timestamp) || 0) - (Number(b && b.timestamp) || 0));
+
+      // 只收用户说的文字 (跳过系统通知 / 贴图 / 隐藏消息)
+      const userTexts = rows
+        .filter(m => m && !m.isHidden && m.role === 'user' && (m.type || 'text') === 'text')
+        .map(m => ({ ts: Number(m.timestamp) || 0, t: String(m.content || '').trim() }))
+        .filter(x => x.t);
+      if (!userTexts.length) return 0;
+
+      let n = 0;
+      for (const p of need) {
+        let best = null;
+        for (const u of userTexts) {
+          if (u.ts <= Number(p.ts)) best = u; else break;
+        }
+        if (best) { p.u = best.t.slice(0, 200); n++; }
+      }
+      if (n) {
+        chat.settings.goodSamples = pool;
+        persistChatMeta(chat);
+      }
+      return n;
+    } catch (e) {
+      console.warn('[风格自检] 补配对用户句失败:', e);
+      return 0;
     }
   }
 
@@ -1047,12 +1163,24 @@
       const bucket = store.get(chatId);
       const parts = [];
 
-      // ---- ③ 语气参照 (动态挖掘 + 轮换) ----
+      // ---- ③ 语气参照 (精选 + 配对的用户句) ----
       const picked = pickGoodSamples(chat);
       if (picked.length) {
+        // ⚠️ 2026-12-06 用户实测: 精选原来是【没有上下文的孤立金句】,
+        //   排在提示词最末尾还写着"照这个语气接着说" → 把用户手填的
+        //   【带用户上下文的完整范例】压过去了, 于是"一点没学到"。
+        //   → 现在每条精选都带上它前面那句用户说的话, 形态跟手填范例一致。
+        const pool = Array.isArray(chat.settings.goodSamples) ? chat.settings.goodSamples : [];
+        const rows = [];
+        for (const text of picked) {
+          const item = pool.find((p) => p && p.t === text);
+          const u = item && item.u ? String(item.u).trim() : '';
+          if (u) rows.push('用户：' + u);
+          rows.push('你：' + text);
+        }
         parts.push(
           '【你之前说话的样子 · 照这个语气接着说】\n' +
-          picked.map((t) => '「' + t + '」').join('\n') +
+          rows.join('\n') +
           '\n学这个腔调, 别原样背。'
         );
       }
@@ -1164,7 +1292,14 @@
         }
       } catch (e) { /* 读不到设置就算了, 别影响聊天 */ }
 
-      // ---- ② 语气范例 (few-shot) ----
+      // ---- ② 口头禅监测 + 精选 + 反例 ----
+      const self = buildStyleSelfCheckBlock(chat);
+      if (self) parts.push(String(self));
+
+      // ---- ③ 语气范例 (few-shot) —— 放【最后】----
+      //   ⚠️ 2026-12-06 调整顺序: 语气范例挪到整段末尾。
+      //   末尾权重最高, 而语气范例是【带用户上下文的完整对话】, 最该被学。
+      //   之前精选块在末尾 ("照这个语气接着说"), 把手填的范例压过去了。
       try {
         const fs = window.StyleFewShot;
         if (fs && typeof fs.buildFewShotBlock === 'function') {
@@ -1174,10 +1309,6 @@
       } catch (e) {
         console.warn('[沙盒风格块] 语气范例生成失败:', e);
       }
-
-      // ---- ③ 口头禅监测 + 动态风格锚 + 好样本池 ----
-      const self = buildStyleSelfCheckBlock(chat);
-      if (self) parts.push(self);
 
       if (!parts.length) return '';
       // 每个子块自己带 "\n\n---\n\n" 前缀 (见各 buildXxxBlock 的 return),
@@ -1270,6 +1401,7 @@
     buildSandboxStyleBlock,
     toggleGoodSamplePin,
     addFeaturedSample,
+    enrichFeaturedWithUserCtx,
     removeGoodSample,
     clearGoodPool,
     addAntiSample,

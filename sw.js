@@ -2691,6 +2691,52 @@
 //     reading-room 0.1.11->0.1.12 / cove-walk-host 0.1.11->0.1.12
 //   cinema-sandbox/index.html 的 ?v=: cinema-chat 0.2.6->0.2.9 / cinema-room 0.35.3->0.35.6
 //   ⚠️ CACHE_VERSION 必须 bump: 主 index.html 自己不带 ?v=, SW 对它是 cache-first。
+// ── v0.2.173.0 ─────────────────────────────────────────────────
+//   【本轮】让用户手填的「语气范例」真正起作用
+//
+//   用户实测原话 (2026-12-06 晚, 附截图):
+//     "起码红圈里的得起作用吧"
+//     "那是你改版之前精选的, 但除了精选, 之前红圈里填的有用户语言啊"
+//     "你是不是弄了个示例句子框, 合着模型根本没看见？"
+//
+//   【真凶】不是"没被看见", 是【被末尾那块压过去了】:
+//     提示词末尾的顺序 (改之前):
+//       ① 语气范例 (用户手填, 【带用户上下文的完整对话】)  ← 真正的示范
+//       ② 精选块 (【两句没有上下文的孤立金句】) + "照这个语气接着说" "学这个腔调"
+//     ② 在【最后】→ 末尾权重最高 → 模型被锚定成"学这两句短金句的腔调",
+//     而不是"看这几段完整问答怎么接话"。
+//     结果: 用户手填的完整范例明明在里面, 一点没学到。
+//
+//   【改了什么】
+//     · modules/ai-response.js (单聊 + 推进模式) / modules/style-selfcheck.js
+//       (buildSandboxStyleBlock): 【few-shot 挪到整段提示词的最后】,
+//       精选/反例/口头禅监测挪到前面。三条链路顺序统一。
+//     · modules/style-selfcheck.js:
+//       - addFeaturedSample(chat, text, prevUser): 精选连同它【前面那句用户说的话】
+//         一起存 (u 字段)
+//       - 新增 enrichFeaturedWithUserCtx(chat): 给存量精选补配对用户句
+//         (按 ts 去 messages 表找前面最近的用户消息)
+//       - 精选块渲染成对话形式 ("用户：xxx / 你：yyy"), 跟手填范例形态一致
+//     · modules/init-event-bindingsB.js: 设精选时往前找最近的用户消息一起存
+//       (Gemini 一句话拆成多个气泡连发 → 要跨过好几条)
+//     · modules/init-event-bindingsA.js:
+//       - 【语气范例输入即自动保存】(700ms debounce → chat.settings + 落库)
+//         起因: 填了但没点【保存】→ 界面上有内容, 提示词里是空的, 看不出来
+//       - 新增 updateFewShotHint: 在框下面显示"现在有几组范例真的进了提示词"
+//         + 精选/反例条数 → 把"填的东西进没进提示词"变成【看得见】的
+//       - 顺手删掉一行残留的无意义表达式
+//     · index.html: 加 hint 元素 + 说明补"打字即自动保存"
+//     · ?v= bump: style-selfcheck 0.0.11→0.0.12、ai-response 0.0.76→0.0.77、
+//       init-event-bindingsA 0.0.61→0.0.62、init-event-bindingsB 0.0.50→0.0.51。
+//
+//   【要用户自己做的一件事】
+//     把语气范例重新粘一次 (或者不用重粘 —— 自动保存已经在了, 但旧内容的
+//     DOM 值刷新就没了, 粘一次最稳)。贴完看框下面那行提示:
+//     "语气范例 N 组会进提示词" —— 有这行字就是真的进去了。
+//
+//   ⚠️ CACHE_VERSION 必须 bump: 主 index.html 自己不带 ?v=, SW 对它是 cache-first ——
+//     不 bump 就一直发旧 index.html, 宿主那个新 ?v= 根本到不了手机.
+////
 // ── v0.2.172.0 ─────────────────────────────────────────────────
 //   【本轮】修「语气范例根本没进提示词」+ Part 6 正例在教平淡
 //
@@ -2748,7 +2794,7 @@
 //     不 bump 就一直发旧 index.html, 宿主那个新 ?v= 根本到不了手机。
 //
 //
-const CACHE_VERSION = 'v0.2.172.0';
+const CACHE_VERSION = 'v0.2.173.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

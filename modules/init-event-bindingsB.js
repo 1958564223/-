@@ -1765,7 +1765,28 @@ window.initEventBindingsB = function(state, db) {
             showCustomAlert('设精选失败', '功能还没加载好，稍后再试。');
             return;
           }
-          const res = SSC.addFeaturedSample(chat, text);
+          // 找这条 AI 句【前面最近的一条用户消息】—— 一起存进精选池。
+          //   少了它, 精选进提示词就是【没有上下文的孤立金句】,
+          //   模型学得到"腔调"却学不到"怎么接话" (2026-12-06 用户实测)。
+          //   Gemini 习惯一句话拆成好几个气泡连发 → 要往前跨过好几条才找到用户句。
+          let prevUser = '';
+          try {
+            const chatId = chat.id || chat.chatId;
+            let cursor = ts;
+            for (let i = 0; i < 10 && !prevUser; i++) {
+              const prev = await window.messageStore?.getPreviousVisibleMessage?.(chatId, cursor);
+              if (!prev) break;
+              const pt = Number(prev.timestamp);
+              if (prev.role === 'user' && (prev.type || 'text') === 'text') {
+                prevUser = String(prev.content || '').trim();
+                break;
+              }
+              if (!pt || pt === cursor) break;
+              cursor = pt;
+            }
+          } catch (e) { /* 拿不到就算了, 精选照样能用 (只是没有用户上文) */ }
+
+          const res = SSC.addFeaturedSample(chat, text, prevUser);
           if (res && res.ok && res.added) {
             showCustomAlert('已设精选', '这句话会进提示词当语气参照。\n（在角色设置 ->「我精选的语气」里可以删）');
           } else if (res && res.ok && res.reason === 'already_added') {

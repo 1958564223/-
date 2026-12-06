@@ -4900,13 +4900,21 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
           //   自定义预设用户: 模板里的 Part 6 被整段顶掉了看不到, 这里补上 (同一常量)。
           systemPrompt += buildHumanTonePromptBlock(chat);
 
-          // 【语气范例 · 2026-12-05】这个角色真实说过的话 (用户自己在角色设置里贴的)。
-          //   先给"目标示范"。
-          systemPrompt += buildStyleFewShotBlock(chat);
-
-          // 【口头禅监测 · 2026-12-05】拼在【整段提示词的最后】。
-          //   内容是这个模型【最近实际说出口的话】统计出来的 —— 具体证据, 不是抽象禁令。
+          // 【精选 + 反例 + 口头禅监测】
+          //   ⚠️ 2026-12-06 调整顺序 (用户实测: "加了示例句型还是一点没学到"):
+          //   few-shot 原来在前面, 精选块在末尾 —— 而精选块是【孤立单句】
+          //   还写着"照这个语气接着说", 权重最高, 把用户手填的
+          //   【带用户上下文的完整范例】压过去了。
+          //   → 现在 few-shot 挪到【整段提示词的最后】, 精选/反例/口头禅在前。
+          try {
+            // 存量精选补上配对的用户句 (原来只有孤立金句)
+            await window.StyleSelfCheck?.enrichFeaturedWithUserCtx?.(chat);
+          } catch (e) { /* 补不上就算了 */ }
           systemPrompt += buildStyleSelfCheckBlock(chat);
+
+          // 【语气范例】用户自己在角色设置里贴的"这个角色真实说过的话" ——
+          //   带用户上文的完整对话, 是模型最该学的东西 → 放【整段提示词的最后】。
+          systemPrompt += buildStyleFewShotBlock(chat);
 
           messagesPayload = filteredHistory.map(msg => {
             // 处理系统消息（旁白和系统通知）
@@ -8702,11 +8710,14 @@ ${linkedContents}
       // 【活人感收尾】同单聊路径: 推进模式也是角色开口, 一样要压住助手腔
       systemPrompt += buildHumanTonePromptBlock(chat);
 
-      // 【语气范例】同单聊路径
-      systemPrompt += buildStyleFewShotBlock(chat);
-
-      // 【口头禅监测】同单聊路径
+      // 【精选 + 反例 + 口头禅监测】同单聊路径
+      try {
+        await window.StyleSelfCheck?.enrichFeaturedWithUserCtx?.(chat);
+      } catch (e) { /* 补不上就算了 */ }
       systemPrompt += buildStyleSelfCheckBlock(chat);
+
+      // 【语气范例】同单聊路径 —— 放【整段提示词的最后】(同单聊路径的理由)
+      systemPrompt += buildStyleFewShotBlock(chat);
 
       const messagesForApi = historySlice.map(msg => ({
         role: msg.role,

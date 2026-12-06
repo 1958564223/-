@@ -244,8 +244,8 @@ section('G. 版本号');
   check('style-few-shot.js ?v= 已 bump', /style-few-shot\.js\?v=0\.0\.3/.test(idx));
   check('settings-presets.js ?v= 已 bump', /settings-presets\.js\?v=0\.0\.102/.test(idx));
   const sw = read('sw.js');
-  check('CACHE_VERSION = v0.2.172.0', sw.indexOf("const CACHE_VERSION = 'v0.2.172.0';") >= 0);
-  check('sw.js 里有 v0.2.172.0 的版本说明', sw.indexOf('v0.2.172.0 ──') >= 0);
+  check('CACHE_VERSION = v0.2.173.0', sw.indexOf("const CACHE_VERSION = 'v0.2.173.0';") >= 0);
+  check('sw.js 里有 v0.2.173.0 的版本说明', sw.indexOf('v0.2.173.0 ──') >= 0);
 }
 
 console.log('\n========================================');
