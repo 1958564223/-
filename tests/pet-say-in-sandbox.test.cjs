@@ -285,16 +285,35 @@ function makeSandbox(cfg) {
 
     const pairs = [
       ['pet-speech.js', '0.0.7', home],
+      // ⚠️ 2026-12-06: 这两行原来写死 0.1.9 / 0.35.3。
+      //   v0.2.161.0 给沙盒接「说话规训」时把它们 bump 了 (reading-room → 0.1.10、
+      //   cinema-room → 0.35.4), 这个断言就红了 —— 跟"宠物说的话刷进影院"无关,
+      //   又是【测试自己过期】。所以换成"不低于"写法, 见下面的 verAtLeast。
       ['reading-room.js', '0.1.9', home],
       ['cinema-room.js', '0.35.3', home],
       ['cinema-live.js', '2.5.2', home],
       ['cinema-room.css', '0.39.2', home]
     ];
+    // 从 src 里抠出某个文件的 ?v=, 判断"不低于 floor"
+    // (跟本文件末尾 CACHE_VERSION 那条同一个思路: 守住"bump 过", 不被后续 bump 打脸)
+    const vAtLeast = (src, file, floor) => {
+      const m = String(src).match(new RegExp(file.replace(/\./g, '\\.') + '\\?v=(\\d+(?:\\.\\d+)*)'));
+      if (!m) return false;
+      const a = m[1].split('.').map(Number);
+      const b = String(floor).split('.').map(Number);
+      const len = Math.max(a.length, b.length);
+      for (let i = 0; i < len; i++) {
+        const x = Number.isFinite(a[i]) ? a[i] : 0;
+        const y = Number.isFinite(b[i]) ? b[i] : 0;
+        if (x > y) return true;
+        if (x < y) return false;
+      }
+      return true;
+    };
     for (const [file, ver, src] of pairs) {
-      check('index.html 的 ' + file + ' ?v=' + ver,
-        new RegExp(file.replace(/\./g, '\\.') + '\\?v=' + ver.replace(/\./g, '\\.')).test(src));
+      check('index.html 的 ' + file + ' ?v= ≥ ' + ver, vAtLeast(src, file, ver));
     }
-    check('影院沙盒页的 cinema-room.js 对齐 0.35.3', /cinema-room\.js\?v=0\.35\.3/.test(sandboxCinema));
+    check('影院沙盒页的 cinema-room.js ≥ 0.35.3', vAtLeast(sandboxCinema, 'cinema-room.js', '0.35.3'));
     check('影院沙盒页的 cinema-live.js 对齐 2.5.2', /cinema-live\.js\?v=2\.5\.2/.test(sandboxCinema));
     check('影院沙盒页的 cinema-room.css 对齐 0.39.2', /cinema-room\.css\?v=0\.39\.2/.test(sandboxCinema));
     check('读书屋沙盒页的 reading-sandbox.js 对齐 0.1.8', /reading-sandbox\.js\?v=0\.1\.8/.test(sandboxReading));

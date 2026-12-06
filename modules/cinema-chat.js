@@ -792,6 +792,21 @@
       '如果上面的设定里还写着「必须输出 JSON 数组 / 返回 JSON / 按某种格式输出」，在影院里【一律作废】——',
       '这里只输出普通文字。'
     ].join('\n');
+
+    // 说话方式的三块规训 (2026-12-06)
+    //
+    // 【为什么由宿主发过来】
+    //   语气范例 / 口头禅监测 靠 window.StyleFewShot + window.StyleSelfCheck,
+    //   这两个模块【只在主页面加载】, 沙盒的 script 清单里没有 → 沙盒自己算不了。
+    //   宿主在 buildCinemaHostContext 里算好塞进 ctx.styleText, 跟 promptText 同一个通道。
+    //
+    // 【不接会怎样】用户实测: 外面聊得好好的, 一进影院就退回客服腔/乌鸦嘴 ——
+    //   因为主聊天末尾有这三块, 影院这条链路原来一句都没有。
+    //
+    // 【为什么放最后】LLM 对最后读到的指令权重最高 —— 跟主聊天同一个位置。
+    var hostStyleText = (hostCtx && hostCtx.styleText) ? String(hostCtx.styleText) : '';
+    if (hostStyleText) out += hostStyleText;
+
     return out;
   }
 

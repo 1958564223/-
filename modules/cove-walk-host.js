@@ -228,6 +228,24 @@
       '如果上面的设定里还写着「必须输出 JSON 数组 / 返回 JSON / 按某种格式输出」，在街上【一律作废】——这里只输出普通文字。'
     ].join('\n');
 
+    // ⑤ 说话方式的三块规训 (2026-12-06)
+    //
+    // 【为什么这里原来一句都没有】
+    //   用户实测: "在旅行社沙盒里, 那货说话又开始难听起来, 乌鸦嘴"
+    //   主聊天 (ai-response.js) 在提示词末尾手动拼了 语气范例 + 口头禅监测 + Part 6 兜底,
+    //   而这条链路只拿了 renderPromptText() 的模板本体 —— 那三块一个都没有。
+    //   所以「外面聊得好好的, 一到街上就变回客服腔/乌鸦嘴」不是错觉, 是代码没接。
+    //
+    // 【为什么放最后】LLM 对最后读到的指令权重最高, 跟上面「最后一句说了算」同一个道理。
+    // ⚠️ 必须排在输出要求【之后】—— 那三块是"怎么说", 比"说什么格式"更具体。
+    try {
+      var SSC = window.StyleSelfCheck;
+      if (SSC && typeof SSC.buildSandboxStyleBlock === 'function') {
+        var styleBlock = SSC.buildSandboxStyleBlock(c);
+        if (styleBlock) system += styleBlock;
+      }
+    } catch (e) { /* 风格块失败不能影响聊天 */ }
+
     // ⑤ 历史 → 真实轮次 (不是压成一段文字)
     var messages = [];
     try {

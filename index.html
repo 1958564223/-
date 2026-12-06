@@ -161,7 +161,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- 第四层：AI 核心 -->
   <!-- 🆕 2026-12-05 口头禅监测器 + 动态风格锚 (统计这个模型刚说的话, 找出它重复的词/句式)
        必须排在 ai-response.js 前面 —— ai-response.js 在运行时调 window.StyleSelfCheck -->
-  <script src="modules/style-selfcheck.js?v=0.0.10" defer></script>
+  <script src="modules/style-selfcheck.js?v=0.0.11" defer></script>
   <script src="modules/style-few-shot.js?v=0.0.2" defer></script>
   <script src="modules/ai-response.js?v=0.0.76" defer></script>
   <script src="modules/ai-group.js?v=0.0.53" defer></script>
@@ -181,7 +181,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- v0.5.0 P12/P13: 视频通话 AI 说话口型 + 元音嘴型 (独立模块, 无外部依赖; 必须在 tts-audio.js 之前加载) -->
   <script src="modules/call-lip-sync.js?v=0.0.2" defer></script>
   <script src="modules/video-voice-call.js?v=0.0.91" defer></script>
-  <script src="modules/message-actions.js?v=0.0.40" defer></script>
+  <script src="modules/message-actions.js?v=0.0.41" defer></script>
   <script src="modules/nai-imagen.js?v=0.0.37" defer></script>
   <script src="modules/backup-import-export.js?v=0.0.40" defer></script>
   <script src="modules/settings-presets.js?v=0.0.101" defer></script>
@@ -203,10 +203,10 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <script src="modules/werewolf.js?v=0.0.37" defer></script>
   <!-- 读书屋 (2026-11-01): 存储层 + 宿主桥接。阅读室本体在 reading-sandbox/ 沙盒里。 -->
   <script src="modules/reading-storage.js?v=0.1.3" defer></script>
-  <script src="modules/reading-room.js?v=0.1.11" defer></script>
+  <script src="modules/reading-room.js?v=0.1.12" defer></script>
   <!-- 云中漫步 (2026-12-01): 免卡街景，宿主桥接。2026-12-02 改成走【主 API】——
        街景对话由宿主直接发多模态请求（主聊天/影院同一套，含谷歌 Key 池轮询）。 -->
-  <script src="modules/cove-walk-host.js?v=0.1.11" defer></script>
+  <script src="modules/cove-walk-host.js?v=0.1.12" defer></script>
 
   <!-- 第七层：其余功能 -->
   <script src="api-config.js?v=0.0.36" defer></script>
@@ -270,8 +270,8 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- PIN/城市（依赖 DOM） -->
   <script src="modules/init-pin-city.js?v=0.0.37" defer></script>
   <!-- 事件绑定和功能（依赖 state, db） -->
-  <script src="modules/init-event-bindingsA.js?v=0.0.60" defer></script>
-  <script src="modules/init-event-bindingsB.js?v=0.0.49" defer></script>
+  <script src="modules/init-event-bindingsA.js?v=0.0.61" defer></script>
+  <script src="modules/init-event-bindingsB.js?v=0.0.50" defer></script>
   <script src="modules/init-features.js?v=0.0.48" defer></script>
   <!-- Cinema Room (v0.1.0, 2026-10-04 第一阶段): 家庭影院模块。
        旧「一起看电影」已于 2026-10-07 整体删除(代码+入口), 只保留本模块。
@@ -281,7 +281,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- 图片压缩 (2026-10-05): 上传房间背景时把 3~5MB 的 iPhone 照片压到 ~100KB。
        必须在 cinema-room.js 之前 —— 它在加载时就要拿到 window.CinemaImage。 -->
   <script src="modules/cinema-img.js?v=1.0.1" defer></script>
-  <script src="modules/cinema-room.js?v=0.35.5" defer></script>
+  <script src="modules/cinema-room.js?v=0.35.6" defer></script>
   <link rel="stylesheet" href="modules/cinema-room.css?v=0.39.2">
   <!-- Cinema Room 的 Gemini 3.8 Live 桥接层 (协议层仍是 live-client.js)。
        必须在 cinema-room.js 之后加载 —— cinema-room.js 打开房间时才会调它。 -->
@@ -290,7 +290,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
        陪聊改走【主聊天的主 API】: 人设 / 长期记忆 / 主聊天历史 / 影院剧情记忆,
        性格跟外面聊天一致。Live 只负责看画面 + 写剧情记忆。
        必须在 cinema-live.js 之后加载 —— 它要用 CinemaLive 暴露的气泡渲染和剧情记忆。 -->
-  <script src="modules/cinema-chat.js?v=0.2.8" defer></script>
+  <script src="modules/cinema-chat.js?v=0.2.9" defer></script>
   <!-- 宠物屋 (Cove 灵宠屋前端移植版, 2026-10-23)
        纯前端: 数据存本机 IndexedDB (独立库 PetNestDB), 不需要后端。
        规则与素材移植自 https://github.com/moonlin1213/cove-pet-nest (MIT)

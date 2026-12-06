@@ -2974,7 +2974,7 @@
      *   promptText —— CinemaChat.renderPromptText (主聊天的提示词预设)
      */
     async function buildCinemaHostContext(c, queryText) {
-      const ctx = { promptText: '', history: [], memoryText: '' };
+      const ctx = { promptText: '', history: [], memoryText: '', styleText: '' };
       if (!c) return ctx;
       const CC = global.CinemaChat;
       // ---- 长期记忆 ----
@@ -3008,6 +3008,21 @@
           ctx.promptText = String(await CC.renderPromptText(c, ctx.memoryText) || '');
         }
       } catch (e) { /* noop */ }
+      // ---- 说话方式的三块规训 (2026-12-06) ----
+      //
+      // 【为什么必须由宿主算】
+      //   语气范例 / 口头禅监测 靠的是 window.StyleFewShot + window.StyleSelfCheck,
+      //   这两个模块【只在主页面加载】, 影院沙盒的 script 清单里没有。
+      //   所以跟 promptText 一样: 宿主算好, 通过 cinema:context 发过去。
+      //
+      // 【不接会怎样】用户实测 (2026-12-06): "在影院沙盒里说话又难听起来" ——
+      //   主聊天有这三块规训, 影院没有, 模型在影院里就退回客服腔/乌鸦嘴。
+      try {
+        const SSC = window.StyleSelfCheck;
+        if (SSC && typeof SSC.buildSandboxStyleBlock === 'function') {
+          ctx.styleText = String(SSC.buildSandboxStyleBlock(c) || '');
+        }
+      } catch (e) { /* 风格块失败不能影响影院聊天 */ }
       return ctx;
     }
 

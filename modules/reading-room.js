@@ -844,6 +844,23 @@
       ''
     ].join('\n');
 
+    // 说话方式的三块规训 (2026-12-06)
+    //
+    // 【为什么这里原来一句都没有】
+    //   用户实测: "在影院、图书馆、旅行社这些沙盒里是不是没有给他加入内置提示词和示例?"
+    //   —— 是真的没加。主聊天 (ai-response.js) 在提示词末尾手动拼了
+    //   语气范例 (few-shot) + 口头禅监测 + Part 6 兜底,
+    //   而读书屋这条链路只拿了 renderPromptText() 的模板本体, 那三块一个都没有。
+    //
+    // 【为什么放最后】LLM 对最后读到的指令权重最高 —— 跟主聊天同一个位置。
+    try {
+      var SSC = window.StyleSelfCheck;
+      if (SSC && typeof SSC.buildSandboxStyleBlock === 'function') {
+        var styleBlock = SSC.buildSandboxStyleBlock(chat);
+        if (styleBlock) out += styleBlock;
+      }
+    } catch (e) { /* 风格块失败不能影响聊天 */ }
+
     return out;
   }
 
