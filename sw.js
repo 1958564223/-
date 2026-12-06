@@ -2444,7 +2444,195 @@
 //     pet-nest.js 0.0.40→0.0.41、settings-presets.js 0.0.98→0.0.99。
 //   ⚠️ CACHE_VERSION 必须 bump: 主 index.html 自己不带 ?v=, SW 对它是 cache-first ——
 //     不 bump 就一直发旧 index.html, 宿主那个新 ?v= 根本到不了手机。
-const CACHE_VERSION = 'v0.2.160.0';
+// ── v0.2.161.0 ─────────────────────────────────────────────────
+//   【本轮】沙盒（影院 / 读书屋 / 旅行社）接上「说话规训」
+//
+//   用户实测原话（2026-12-06）:
+//     "昨天去试聊了一下, 有明显感觉提示词和示例对模型有规训效果, 但是。。。
+//      在旅行社沙盒里, 那货说话又开始难听起来, 乌鸦嘴,
+//      在影院, 图书馆, 旅行社这些沙盒里是不是没有给他加入内置提示词和示例?"
+//
+//   —— 查下来是【真缺】, 不是错觉。主聊天 (ai-response.js) 在 system prompt 末尾
+//      手动拼了三块, 而三个沙盒走的是完全另一条路, 这三块一个都没有:
+//        ① Part 6 活人感兜底  buildHumanTonePromptBlock (只对自定义预设用户)
+//        ② 语气范例 few-shot   buildStyleFewShotBlock
+//        ③ 口头禅监测 / 动态风格锚 / 好样本池  buildStyleSelfCheckBlock
+//
+//   实测数据 (用脚本模拟 stripInstructionSystem 跑默认 single 模板):
+//     模板 7073 字 → 沙盒只拿到 2334 字 (砍掉 67%)。
+//     Part 6 的一/二/三/四/六条都还在, 但【语气范例】【口头禅监测】两条全无 ——
+//     而这两块恰恰是最近几天专门做的规训, "外面有效、沙盒难听"的落差就在这儿。
+//
+//   修法: 新增一个托管入口, 三家沙盒共用一份, 不各写一遍。
+//     · modules/style-selfcheck.js 新增 buildSandboxStyleBlock(chat):
+//         拼 ① Part6兜底(仅自定义预设) + ② 语气范例 + ③ 口头禅监测,
+//         顺序跟主聊天一字不差 (抽象规则 → 目标示范 → 具体指控, 末尾权重最高)。
+//         没数据时返回空串, 不打扰正常对话; 任何异常都吞掉, 不能影响聊天。
+//     · 三处接入 (都在宿主侧 —— 沙盒自己没加载这两个模块):
+//         旅行社 modules/cove-walk-host.js: system 末尾 += 该块 (排在输出要求之后)
+//         读书屋 modules/reading-room.js:  buildSystemPrompt 末尾 += 该块
+//         影院   宿主 modules/cinema-room.js 的 buildCinemaHostContext 算好 ctx.styleText
+//                → 走已有 cinema:context 通道发给沙盒
+//                → 沙盒 modules/cinema-chat.js 的 buildSystemPrompt 末尾 += hostCtx.styleText
+//
+//   ⚠️ 为什么影院必须绕宿主: 影院沙盒的 script 清单里【没有】
+//      style-selfcheck.js / style-few-shot.js, 沙盒自己调不到这两个模块。
+//      跟 promptText 同一个道理 —— 宿主算好发过去。
+//
+//   新增回归: tests/sandbox-style.test.cjs
+//   index.html 的 ?v=：style-selfcheck.js 0.0.4→0.0.5、cove-walk-host.js 0.1.9→0.1.10、
+//     reading-room.js 0.1.9→0.1.10、cinema-room.js 0.35.3→0.35.4、cinema-chat.js 0.2.6→0.2.7。
+//   ⚠️ cinema-sandbox/index.html 里那两个（cinema-room / cinema-chat）【也要同步 bump】——
+//      那个 iframe 页面有自己的 script 标签, 只改主 index.html 管不到它。
+//   ⚠️ CACHE_VERSION 必须 bump: 主 index.html 自己不带 ?v=, SW 对它是 cache-first ——
+//      不 bump 就一直发旧 index.html, 宿主那个新 ?v= 根本到不了手机。
+//      另外 cinema-sandbox/index.html 也会被 '/index.html' 那条命中走 cache-first,
+//      bump 之后新 cache 是空的 → 首次走网络 → 沙盒页里新的 ?v= 才生效。
+// ── v0.2.162.0 ─────────────────────────────────────────────────
+//   【本轮】角色设置里能看到「自动学到的语气」了
+//
+//   用户原话（2026-12-06）:
+//     "角色设置里的语气范例一直是最开始我提炼的内容, 不是说动态挖掘吗?
+//      后面挖掘的什么我看不到吗"
+//
+//   —— 挖掘一直在跑, 也能看到, 只是没做界面。查证:
+//     · 入口: ai-response.js ×2 (单聊主路径 8211 / 推进模式 8804) 调
+//             StyleSelfCheck.recordAiText(chat, aiMessage.content)
+//     · 判定: style-selfcheck.js 的 recordAiText → judgeSample 通过 →
+//             push 进 chat.settings.goodSamples (上限 40)
+//     · 落库: 紧接着 messageStore.addMessageToChat → persistChatMeta →
+//             db.chats.put(chat) —— settings 一起存了, 刷新/重开 App 都不丢
+//     · 注入: pickGoodSamples 每轮挑 2 条拼进提示词
+//   真正的问题: 设置界面的 textarea 绑的是 chat.settings.styleFewShot(手填的),
+//   而 goodSamples 从来没在任何界面上出现过 → 用户以为挖掘没生效。
+//
+//   修法: index.html 在【语气范例】输入框下面加一块只读展示 (#ai-style-auto-samples),
+//     init-event-bindingsA.js 打开设置时把池子摊开:
+//       · 显示条数 + 最新在最上面 (池子是 push 顺序)
+//       · 每条截断 60 字, textContent 渲染 (AI 说的话不能当 HTML 解析)
+//       · 池子空时区分两种原因: 没回扫过 vs 回扫了但还没挖到
+//
+//   ⚠️ 只展示, 【不回写】textarea —— 手填的是"完整对话范例", 自动池是"单句好台词",
+//      两个来源都会进提示词, 混在一起就分不清哪句是哪来的。
+//
+//   index.html 的 ?v=：init-event-bindingsA.js 0.0.56→0.0.57。
+//   ⚠️ CACHE_VERSION 必须 bump: 主 index.html 自己不带 ?v=, SW 对它是 cache-first ——
+//      不 bump 就一直发旧 index.html, 那块新界面根本到不了手机。
+// ── v0.2.163.0 ─────────────────────────────────────────────────
+//   【本轮】好样本池支持【收藏】—— 喜欢的不再被挤掉
+//
+//   用户原话（2026-12-06）:
+//     "不如设置一个收藏, 看到喜欢的不愿意被挤掉的, 手动收藏固定, 没收藏的正常挤掉"
+//
+//   背景: 池子上限 40 条, 原来的淘汰是纯先进先出 (while (pool.length > MAX) pool.shift()),
+//   不看好坏 —— 早期挖到特别好的句子, 聊久了会被后来的挤出去。
+//
+//   修法:
+//     · 好样本每条多一个 pin 字段。在角色设置里点 ☆ 就收藏, 点 ★ 取消。
+//     · 新增 trimGoodPool(pool): 收藏的【不占】GOOD_POOL_MAX 名额, 永远保留;
+//       只从【没收藏的】里从旧到新挤。所以 GOOD_POOL_MAX 现在的准确含义是
+//       【非收藏条数的上限】, 池子总量可以是 40 + 收藏数。
+//     · 新增 toggleGoodSamplePin(chat, text): 改 pin + 立刻落库
+//       (走 messageStore.persistChatMeta, 跟 seedFromHistory 同一条路)。
+//       收藏上限 GOOD_PIN_MAX = 20, 满了拒绝并返回 reason='pin_full'。
+//     · 界面上收藏的排最上面, 一眼能看出哪些被固定了。
+//
+//   ⚠️ 顺带修了一个真 bug (seedFromHistory 里):
+//      回扫老历史时合并池子写的是 merged.push({ t: p.t, ts: ... }) ——
+//      【pin 字段被丢掉】。回扫一次所有收藏就没了, 合并完还会被当普通样本挤掉。
+//      现在合并时带上 pin, 并且采样前先把收藏全保住 (它们不参与采样、不占名额)。
+//
+//   index.html 的 ?v=：style-selfcheck.js 0.0.5→0.0.6、init-event-bindingsA.js 0.0.57→0.0.58。
+//   ⚠️ CACHE_VERSION 必须 bump: 主 index.html 自己不带 ?v=, SW 对它是 cache-first ——
+//      不 bump 就一直发旧 index.html, 收藏按钮根本到不了手机。
+// ── v0.2.164.0 ─────────────────────────────────────────────────
+//   【本轮】治「说话缺乏逻辑」—— 说带动作/位置的话之前先把画面走一遍
+//
+//   用户 2026-12-06 实测（单聊骑双人自行车那段）:
+//     AI: "你坐后座，回头冲我笑"
+//     用户: "我都坐后座了，回头冲空气笑呢?"     ← 后座回头看到的是车尾
+//     AI: "想偷懒就自己骑一辆"                  ← 自己骑要蹬全程, 那是最累的
+//     AI: "你要坐后头，我就得负责蹬"            ← 后座也有踏板, 谁都能蹬
+//   用户结论: "这个模型说话缺乏逻辑…在人看来就是蠢病又犯了"
+//   并且追问: "你只举例今天的例子, 能不能治?"
+//
+//   【根因不是"没写", 是"写的位置权重不够"】
+//     settings-presets.js 开头第 5 条本来就有:
+//       "在输出内容之前重点自检一下输出的内容逻辑是否有硬伤"
+//     但那条在开头 9 条里, 权重最低。
+//     而 Part 6（末尾, 权重最高）六条全是语气/情绪/防编造, 没有一条讲
+//     "这句话在画面上站不站得住"。
+//     → 语气被训好了, 逻辑那条还埋在开头。这跟前几轮沙盒缺规训是同一类问题。
+//
+//   【为什么不能只写自行车】
+//     用户当场质疑: "你只举例今天的例子, 能不能治?"
+//     —— 对。只把自行车写进去 = 只治自行车, 换个场景照样翻车。
+//     所以按【错误类别】拆成三类, 每类一个能在脑子里跑的自问 + 一对 ✗/✓ 反例:
+//       ① 空间/方位  —— 谁在哪儿、朝哪边?（坐后座回头看到的是车尾）
+//       ② 因果/动机  —— 这动作是他做还是我做、做完是省事还是更累?
+//                        （想偷懒就自己骑 = 要蹬全程, 最累）
+//       ③ 归属/指代  —— 这句话是谁说的?（用户另外点名的"认不清话是谁说的"）
+//     三类都来自用户真实翻车, 不是编的。
+//
+//   ⚠️ 用户明确选择「只加画面自检, 不动认错」(保住人设里死不认错的味道)。
+//      所以第七条里【一个字都没提】认错/我错了/是我说岔。
+//      tests/ai-logic-guard.test.cjs 有专门断言守住这个决定 —— 别顺手加回去。
+//
+//   ⚠️ 诚实说明: 这治的是【频率】, 不是根治。
+//      空间/因果常识是 DeepSeek 的世界模型短板（参数大不等于具身推理强,
+//      它是靠语料共现模式在猜, 不是真在脑子里走一遍）。
+//      要根治得换模型 —— 同一条提示词换 Gemini 对照就能看出来。
+//
+//   index.html 的 ?v=：settings-presets.js 0.0.99→0.0.100。
+//   ⚠️ CACHE_VERSION 必须 bump: 主 index.html 自己不带 ?v=, SW 对它是 cache-first。
+// ── v0.2.165.0 ─────────────────────────────────────────────────
+//   【本轮】治「思维链外露/污染」—— 加思维链做画面核对之前, 先把两个洞堵上
+//
+//   用户问: "加思维链会不会导致思维链外露?"
+//   → 逐条路径实测 (8 条), 结论是【绝大多数路径本来就安全, 但有两处真的漏了】。
+//
+//   【已确认安全的路径 (不用动)】
+//     主聊天 ai-response.js:5437      thought_chain -> continue, 不落库不显示
+//     导演模式 message-actions.js:1453  case 'thought_chain': continue
+//     群聊独立行动 ai-group.js:2189    靠"没 name 就跳过"挡掉 (群聊模板的思维链不带 name)
+//     群聊后台活动 ai-group.js:1275    default 分支只 console.warn + break, aiMessage 保持 null
+//     影院沙盒 cinema-chat.js:371      DROP_LINE_PATTERNS 整节删掉, 沙盒根本不产思维链
+//     视频/语音通话                     用纯文本格式提示词, 不产思维链
+//     CPhone cphone.js:1940            switch 无 default, thought_chain 落不到 aiMessage
+//
+//   【洞①: 推进模式 (handlePropelAction) 漏了 thought_chain 分支】
+//     推进用的也是 single 模板 (第一项必须是 thought_chain), 所以模型【一定会】返回它。
+//     原后果 (不是外露, 是污染):
+//       ① content 取 msgData.content || msgData.message -> 两个字段都没有 -> content=undefined,
+//          但 type='thought_chain' -> 照样落库;
+//       ② 渲染层的 undefined 过滤把它挡掉了 -> 用户看不见气泡 (所以一直没人发现);
+//       ③ 但它进了 messages 表 -> 下一轮喂回上下文时变成 [{"type":"thought_chain"}] 空壳残骸,
+//          模型会以为自己上轮"说过"一句没内容的话 -> 越聊越糊涂, 也可能反过来模仿出空思维链。
+//     修法: 和主聊天一样, continue 掉。
+//
+//   【洞②: 解析全失败兜底会把思维链整段外露】
+//     parseAiResponseRaw 最后一档兜底是 "return [{type:'text', content: 原文}]" —— 整段原文
+//     变成一条台词气泡。而模板强制第一个元素是 thought_chain ->
+//     subtext_perception / emotional_reaction / character_thoughts 全被用户看见。
+//     修法: 新增 stripThoughtChainFromRawText, 用【括号层级】扫描找出"自己这一层
+//     type 字段等于 thought_chain"的对象并整段删掉。
+//     ⚠️ 定位判据必须是【对象自己的 type 字段】, 不能只找 "thought_chain" 这个词 ——
+//        台词里提到这个词 (角色在聊 AI 原理) 是可能的, 按词找会误删正常消息。
+//     ⚠️ 兜底的契约没变: 永远返回一条 text, 不返回空数组 ——
+//        空数组会让 12 个调用点各自弹不同错误 (cphone 抛"AI返回了空内容"、
+//        video-voice-call 走 [ERROR:] 气泡…)。剥空了回落到 "(AI返回了空内容)" 占位符。
+//
+//   【顺带查清的两件事】
+//     · subtext_perception / emotional_reaction 全项目没有任何代码读取 (sw.js:2167 早已记录),
+//       思维链整条被丢弃 -> 它唯一的作用就是"污染台词" (历史上 subtext_perception 写的是
+//       "对方这句话的潜台词是什么", 逼模型先写分析报告, 分析腔顺着污染台词, 是"不是…而是"的来源;
+//       后来改成"感受式"零风险版)。→ 所以【加场景核对不要塞进思维链字段描述】。
+//     · R1 / QwQ 这类真推理模型的 <think> 已经被 cleanMinimaxResponseText 全局剥掉了
+//       (ai-response.js:1791, 所有 provider 都跑), 不存在外露风险。
+//
+//   index.html 的 ?v=：modules/ai-response.js 0.0.75→0.0.76。
+//   ⚠️ CACHE_VERSION 必须 bump: 主 index.html 自己不带 ?v=, SW 对它是 cache-first。
+const CACHE_VERSION = 'v0.2.171.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
